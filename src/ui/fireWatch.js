@@ -345,10 +345,13 @@ function mountPanel({
     collapseButton.setAttribute('aria-label', label);
   };
 
+  // bindPanelDisclosure binds Escape only; the panel wires its own collapse
+  // button (upstream retired the `buttons`/`onChange` options).
+  const onCollapseClick = () =>
+    setCollapsed(!panel.classList.contains('collapsed'));
+  collapseButton.addEventListener('click', onCollapseClick);
   const disclosure = bindPanelDisclosure({
     panel,
-    buttons: [collapseButton],
-    onChange: (collapsed) => setCollapsed(collapsed),
     onEscape: (event) =>
       collapsePanelOnEscape(event, {
         panel,
@@ -772,6 +775,7 @@ function mountPanel({
       watchedButton.removeEventListener('click', onWatchedToggle);
       refreshButton.removeEventListener('click', onRefresh);
       introDismiss.removeEventListener('click', onIntroDismiss);
+      collapseButton.removeEventListener('click', onCollapseClick);
       disclosure.destroy();
       panel.remove();
     },
