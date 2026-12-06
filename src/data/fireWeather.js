@@ -178,6 +178,16 @@ export function assessFireWeather(payload, nowMs = Date.now()) {
   const wetted = rain72 >= WETTING_RAIN_MM;
 
   const assessed = next24.map((hour) => ({ hour, ...assessHour(hour) }));
+  // The trend: the worst hour ahead against the worst hour of the last day.
+  const last24 = hours.filter(
+    (h) => h.timeMs <= nowMs && h.timeMs > nowMs - 24 * hourMs,
+  );
+  const peakOf = (list) =>
+    list.reduce((max, h) => Math.max(max, assessHour(h).ffwi ?? 0), 0);
+  const trend = describeWeatherTrend(
+    last24.length ? peakOf(last24) : null,
+    peakOf(next24),
+  );
   const current = assessed[0];
   const peak = assessed.reduce((worst, item) =>
     item.level > worst.level ||
@@ -224,6 +234,7 @@ export function assessFireWeather(payload, nowMs = Date.now()) {
     current: row(current),
     peak_24h: row(peak),
     red_flag_hours_24h: redFlagHours,
+    trend,
     rain_72h_mm: round(rain72),
     drivers,
   };
@@ -239,3 +250,38 @@ export const FIRE_WEATHER_HOURLY = Object.freeze([
   'vapour_pressure_deficit',
   'precipitation',
 ]);
+
+/** Fire-weather change below this share of yesterday's peak reads as steady. */
+export const WEATHER_TREND_PCT = 15;
+
+/**
+ * Rising, falling or steady: the worst hour of the next 24 h against the
+ * worst hour of the last 24 h, by Fosberg index. Index points matter as well
+ * as the share: from a peak of 2, any change is a large percentage of nothing,
+ * so a change of under 5 index points is always steady.
+ * @param {?number} pastPeak
+ * @param {number} nextPeak
+ */
+export function describeWeatherTrend(pastPeak, nextPeak) {
+  if (!Number.isFinite(pastPeak) || !Number.isFinite(nextPeak))
+    return {
+      direction: 'unknown',
+      changePct: null,
+      pastPeakFfwi: null,
+      nextPeakFfwi: null,
+    };
+  const change = nextPeak - pastPeak;
+  const changePct = pastPeak > 0 ? Math.round((change / pastPeak) * 100) : null;
+  let direction = 'steady';
+  if (Math.abs(change) >= 5) {
+    if (changePct === null || changePct >= WEATHER_TREND_PCT)
+      direction = change > 0 ? 'rising' : 'falling';
+    else if (changePct <= -WEATHER_TREND_PCT) direction = 'falling';
+  }
+  return {
+    direction,
+    changePct,
+    pastPeakFfwi: Math.round(pastPeak * 10) / 10,
+    nextPeakFfwi: Math.round(nextPeak * 10) / 10,
+  };
+}

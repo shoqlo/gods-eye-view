@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   assessFireWeather,
   assessHour,
+  describeWeatherTrend,
   equilibriumMoisturePct,
   fosbergIndex,
   hotDryWindyIndex,
@@ -133,4 +134,28 @@ test('wetting rain in the last 72 hours lowers the class by one step', () => {
 test('payloads without hourly data are not assessed', () => {
   assert.equal(assessFireWeather(null, NOW), null);
   assert.equal(assessFireWeather({ hourly: { time: [] } }, NOW), null);
+});
+
+test('the trend compares the worst hour ahead with the worst of the last day', () => {
+  assert.deepEqual(describeWeatherTrend(40, 58), {
+    direction: 'rising',
+    changePct: 45,
+    pastPeakFfwi: 40,
+    nextPeakFfwi: 58,
+  });
+  assert.equal(describeWeatherTrend(60, 30).direction, 'falling');
+  assert.equal(describeWeatherTrend(40, 44).direction, 'steady');
+  // A huge share of a tiny index is still steady.
+  assert.equal(describeWeatherTrend(2, 4).direction, 'steady');
+  assert.equal(describeWeatherTrend(null, 30).direction, 'unknown');
+});
+
+test('assessments carry the trend', () => {
+  const payload = forecast(NOW, {
+    past: mild,
+    next: (h) => (h === 4 ? { t: 38, rh: 8, w: 45, vpd: 6 } : mild),
+  });
+  const result = assessFireWeather(payload, NOW);
+  assert.equal(result.trend.direction, 'rising');
+  assert.ok(result.trend.nextPeakFfwi > result.trend.pastPeakFfwi);
 });
