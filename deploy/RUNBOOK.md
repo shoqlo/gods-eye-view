@@ -55,6 +55,17 @@ repository; this folder adds the public, authenticated edge around them.
    Port 80 is not optional: it is where the certificate challenge lands.
 6. **The repository on the server**, cloned as the user that will run compose.
 
+## 2b. Outbound network
+
+The server fetches these on behalf of users, so a firewalled host must allow them:
+`firms.modaps.eosdis.nasa.gov` (worldwide fires), `services3.arcgis.com` (US perimeters),
+`noaa-gfs-bdp-pds.s3.amazonaws.com` (wind), `api.open-meteo.com` (fire weather),
+`nominatim.openstreetmap.org` (place search), and the camera operators' hosts (for example
+`data.livetraffic.com` and `webcams.transport.nsw.gov.au` for New South Wales,
+`cwwp2.dot.ca.gov` for California). Readers' browsers load satellite frames from
+`gibs.earthdata.nasa.gov` and wildfire cameras from `cameras.alertcalifornia.org` directly.
+Behind an outbound HTTP proxy, start Node with `NODE_USE_ENV_PROXY=1` so its `fetch` uses it.
+
 ## 3. First deploy
 
 ```bash
@@ -76,7 +87,7 @@ $EDITOR deploy/.env               # DOMAIN=fires.example.org, ACME_EMAIL=you@exa
 
 # 4. Keys (the root .env, inside the bind mount, so the container reads it)
 cp .env.example .env
-$EDITOR .env                      # at minimum FIRMS_MAP_KEY, see section 5
+$EDITOR .env                      # optional keys, see section 5 (none needed to start)
 
 # 5. The first person
 node deploy/make-users.mjs alice
@@ -139,7 +150,8 @@ The wildfire panel needs one key; everything else is optional.
 
 | Key | Where | Needed for |
 | --- | --- | --- |
-| `FIRMS_MAP_KEY` | root `.env` | The live fire list. Free from <https://firms.modaps.eosdis.nasa.gov/api/map_key/>. Without it the Fire Watch panel loads and shows no incidents. |
+| `FIRMS_MAP_KEY` | root `.env` | Optional. Worldwide live fires work without it, from NASA's public world files. A free key (<https://firms.modaps.eosdis.nasa.gov/api/map_key/>) switches to the FIRMS area API. |
+| `CCTV_CALTRANS_MAX_SOURCES`, `CCTV_NSW_MAX_SOURCES`, … | root `.env` | Optional. How many cameras each network contributes (defaults 250–300). The finder looks for the nearest camera to each fire, so a hosted wildfire instance can raise these (Caltrans has ~1,900) at the cost of a heavier globe. |
 | `GOOGLE_MAPS_API_KEY` | root `.env` | Google photorealistic 3D and place search. **Client-exposed by design** — restrict it by HTTP referrer in Google Cloud. |
 | `CESIUM_ION_TOKEN` | root `.env` | Cesium world imagery and terrain. Also client-exposed; restrict it. |
 | `GOOGLE_MAPS_SERVER_API_KEY` | root `.env` | Optional separate server-side Google key (Places, Street View static). Never reaches the browser. |
@@ -290,7 +302,8 @@ nobody can reach the box while it is still running.
 | **401 on a correct password** | The hash and the password disagree, or `users.caddyfile` was not reloaded. Regenerate with `make-users.mjs` and restart Caddy. Never hand-write a hash. |
 | **Caddy will not start**: `import` file missing | `deploy/users.caddyfile` does not exist. Docker would create a *directory* at that path, so create the file first: `node deploy/make-users.mjs alice` writes it properly. |
 | **403 Blocked request. This host is not allowed.** | The app's Host allowlist. `GEV_ALLOWED_HOSTS` is set from `DOMAIN` by compose; if `DOMAIN` is empty, the public name is not on the list. |
-| **Map loads, Fire Watch is empty** | `FIRMS_MAP_KEY` missing or rejected. The panel says "KEY REQUIRED" when it is absent. |
+| **Worldwide fires empty, "satellite fires unavailable"** | The server cannot reach `firms.modaps.eosdis.nasa.gov`. Check outbound network (section 2b). |
+| **No cameras near any fire** | The camera operators' catalog hosts are unreachable, or their packs are disabled. `curl /api/cctv/sources` lists what loaded. |
 | **Provider Settings does nothing** | By design: `GEV_KEY_SETUP_TRUSTED_PEERS=none`. Keys go in the root `.env` and the app restarts. |
 | **App `unhealthy` for the first few minutes** | It is building. `docker compose ... logs -f app` shows the build; the health check allows four minutes. |
 | **A key change has no effect** | Browser-side keys are built into the app. `docker compose ... restart app` rebuilds it. |

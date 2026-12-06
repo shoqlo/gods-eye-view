@@ -116,6 +116,7 @@ what users ask for.
 | **0. Foundation** | Combine the wildfire branch with current upstream and the fire-weather tool; translations; Vite upgrade; built serving; cache-first limits; login-only by default | Claude | Done |
 | **1. Finder** | The five goals, refine, place search with fire weather, shared watchlist, copy link, CSV, on-page help | Claude | Done |
 | **2. Go live, privately** | Server and domain; first deploy against real data; 3–5 invited users; fix what they hit | Operator, with Claude | Next |
+| **1b. Live worldwide** | Keyless worldwide fire detections; fire areas with a 24 h trend (`/api/fire-watch`); "Live fires worldwide" and "Growing now"; cameras near any fire from every network; satellite view with detections; watchlist alerts and live change; fire-weather trend | Claude | Done |
 | **3. After feedback** | Choose from: overview map, watchlists that follow the login, email alerts for watched places, fire weather inside the index (computed from public-domain GFS), population exposure, Europe via EFFIS | Decided by Phase 2 | Later |
 
 Phases 0 and 1 are built and tested against sample data. Phase 2 is the first
@@ -131,8 +132,9 @@ a reasonable later step; none is needed to answer the sentence in section 1.
 
 1. The Finder is the front door; the globe is the power view.
 2. The whole site sits behind the login.
-3. Ranked fires stay US-only, because that is what the incident feed covers.
-   Fire weather for a place works anywhere.
+3. Live fires are worldwide (satellite detections, no key needed). The risk-scored
+   list stays US-only, because that is what the incident feed covers. Fire weather
+   works anywhere.
 4. Watchlists stay in the browser until users ask for them to follow the login.
 
 ## 10. Decisions still open
@@ -146,6 +148,11 @@ a reasonable later step; none is needed to answer the sentence in section 1.
 
 - **No live data has passed through this build yet.** The build environment
   cannot reach the feeds, so everything is tested on sample data until Phase 2.
+- **Satellite heat is not a confirmed wildfire.** Crop burning, gas flares and
+  industry show too, mostly in Africa and South Asia. The page says so; a land-cover
+  or known-flare mask would reduce it.
+- **"Live" means hours, not seconds.** Satellites pass a few times a day and data
+  arrive about 3 h later; real-time video exists only where a public camera is near.
 - **The index weights are judgement**, not calibrated against outcomes. Fine for
   ranking attention; not yet defensible as a priced risk score.
 - **The wider app carries non-commercial data sources** (`DATA_SOURCES.md`).

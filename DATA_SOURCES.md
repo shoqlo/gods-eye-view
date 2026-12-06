@@ -276,8 +276,17 @@ Bundled OSM-derived data is distributed under [ODbL 1.0](https://opendatacommons
 FIRMS active fires are **fetched live at runtime** (CC0 / U.S. public domain data): the
 `/api/firms` server-side proxy merges the three VIIRS NRT sources (NOAA-20, NOAA-21,
 Suomi-NPP) and MODIS NRT (Terra + Aqua), clamped to the trailing 24 h, cached 30 min to respect the shared MAP_KEY
-transaction quota. Requires a free `FIRMS_MAP_KEY`
-(https://firms.modaps.eosdis.nasa.gov/api/map_key/); the layer is empty without it.
+transaction quota. With a free `FIRMS_MAP_KEY`
+(https://firms.modaps.eosdis.nasa.gov/api/map_key/) the area API is used; without one the
+proxy reads the same sources from NASA's public, keyless world files
+(`/data/active_fire/.../*_Global_48h.csv`), so the layer works out of the box
+(`FIRMS_KEYLESS=0` restores the old keyed-only behaviour). The proxy keeps 48 h; the
+`/api/fire-watch` route groups them into worldwide fire areas (0.05° cells, split into
+0.5° tiles beyond 1°), compares the last 24 h of fire radiative power with the 24 h
+before to report new / growing / steady / easing / quiet, and labels each area with
+its state and country from the bundled Natural Earth packs (public domain). Satellite
+heat detections include crop burning, gas flares and industry; the route's
+`limitations[]` and the finder say so.
 The former bundled 2026-05-25 snapshot was removed 2026-07-16.
 
 ### Natural Earth physical regions (`natural_earth/`)

@@ -286,7 +286,9 @@ test('traffic middleware answers 502 to an oversized tile without caching it', a
 });
 
 test('FIRMS retains a large successful source during partial failure and filters stale data at serve time', async (t) => {
-  isolate(t, { FIRMS_MAP_KEY: '' });
+  // FIRMS_KEYLESS=0 keeps the keyed-only behaviour this test is about; without
+  // it the proxy reads NASA's public files when no key is set.
+  isolate(t, { FIRMS_MAP_KEY: '', FIRMS_KEYLESS: '0' });
   let now = Date.UTC(2026, 8, 12, 12);
   t.mock.method(Date, 'now', () => now);
   let calls = 0;
@@ -569,4 +571,29 @@ test('a shorter concurrent Retry-After never cuts a terrain 429 pause short', as
   t.mock.timers.setTime(Date.now() + 120_000);
   assert.equal((await request('/?points=5,6')).status, 502);
   assert.equal(calls, afterBoth, 'still paused by the 300 s Retry-After');
+});
+
+test("FIRMS without a key serves live fires from NASA's public world files", async (t) => {
+  isolate(t, { FIRMS_MAP_KEY: '', FIRMS_KEYLESS: '' });
+  const now = Date.UTC(2026, 8, 12, 12);
+  t.mock.method(Date, 'now', () => now);
+  const paths = [];
+  t.mock.method(globalThis, 'fetch', async (raw) => {
+    const url = new URL(raw);
+    paths.push(url.pathname);
+    return new Response(
+      'latitude,longitude,acq_date,acq_time,confidence,frp\n-33.2,150.4,2026-09-12,1100,n,20\n',
+    );
+  });
+  const request = install(firmsProxy());
+  const answer = await request();
+  assert.equal(answer.status, 200);
+  const body = json(answer);
+  assert.equal(body.mode, 'public');
+  assert.equal(body.count, 4);
+  assert.ok(
+    paths.every((path) => path.startsWith('/data/active_fire/')),
+    'no keyed API call',
+  );
+  assert.equal(json(await request('/status')).keyless, true);
 });

@@ -14,7 +14,9 @@ filter and an order, and shows how many fires it would list.
 
 | Choose | You get | In this order |
 | --- | --- | --- |
-| **Fires that need attention** | Every burning US fire in the national incident feed | Highest risk score first |
+| **Live fires worldwide** (default) | Every place NASA's satellites saw burning in the last 48 h, grouped into fire areas | Most active first |
+| **Growing now** | Fire areas new today, or burning harder than the day before | Newest, then biggest rise |
+| **US incidents by risk** | Every burning US fire in the national incident feed, with its risk score | Highest risk score first |
 | **Fires near a place** | The fire weather for that place, then the fires within the distance you pick | Nearest first |
 | **Fires near infrastructure** | Fires with a datacenter or dam within 25 km, or downwind | Most exposed first |
 | **New fires** | Fires discovered in the last 3 days | Newest first |
@@ -23,6 +25,37 @@ filter and an order, and shows how many fires it would list.
 The bold line above the list always says what you are looking at, for example
 *"2 of 12 fires · within 100 km of Redding, Shasta County, California · nearest
 first"*. If it is not what you meant, change the choice or press **Clear filters**.
+
+## 1b. Live fires worldwide
+
+Each fire area is a place satellites saw burning: its state and country, how it is
+changing, and a small chart of its fire activity over 48 hours (3-hour steps, newest
+on the right; gaps are the hours between satellite passes).
+
+| Status | Means |
+| --- | --- |
+| **New today** | First seen in the last 24 hours |
+| **Growing +N%** | Fire power at least 25% higher than the day before |
+| **Steady** | Within 25% of the day before |
+| **Easing −N%** | At least 25% lower |
+| **Quiet** | Nothing detected for 18 hours: out, or hidden by cloud or smoke |
+
+Open an area to see the numbers behind its status, the **nearest live public cameras**
+(refreshed every 30 seconds), **View from space** (the latest satellite image with every
+detection as a dot, and a date stepper), and **Open on the 3D map**.
+
+To follow a fire, press **Watch**. While the page is open it refreshes every five
+minutes, shows "+N new detections since you opened this page", and puts a banner at the
+top (and a count in the browser tab) when a fire you watch has new detections. **Mark as
+seen** resets it.
+
+Be careful with two things. Satellite heat is not proof of a wildfire: crop burning, gas
+flares and industry also show. And satellites see each place only a few times a day, so
+"live" means within a few hours; minute-by-minute pictures exist only where a public
+camera happens to be near and pointing the right way.
+
+Refine the worldwide list by **country**, **intensity** (megawatts in 24 h) or
+**status**.
 
 ## 2. Checking a place
 
@@ -114,7 +147,10 @@ open, the list waits; the line at the top says *newer data is ready* and offers
 - **It is not a life-safety tool.** Follow official warnings and evacuation
   orders.
 - **Infrastructure means datacenters and dams**, not homes or people.
-- **The fire list is US-only.** Fire weather works anywhere.
+- **Worldwide fires are satellite heat detections**, a few hours old, and not all are
+  wildfires. **The risk-scored list is US-only.** Fire weather works anywhere.
+- **Cameras exist only in some regions** (California, New South Wales, parts of North
+  America and Europe).
 - **The wind in the score is coarse** (a global 1° grid).
 - **Perimeters lag** the real fire edge, sometimes by hours.
 - **The page is in English.** The 3D map's Fire Watch panel follows your
