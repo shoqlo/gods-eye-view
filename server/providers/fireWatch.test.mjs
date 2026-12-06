@@ -61,13 +61,29 @@ function setup(entry = { at: 1, mode: 'public', stale: false, sources: [], fires
 }
 
 test('the query is parsed and clamped', () => {
-  assert.deepEqual(parseFireWatchQuery('?limit=5000&lat=-17.9&lon=122.2&r=99999&status=new,bogus'), {
-    limit: 1000,
-    near: { lat: -17.9, lon: 122.2, radiusKm: 2000 },
-    statuses: ['new'],
+  assert.deepEqual(
+    parseFireWatchQuery(
+      '?limit=5000&lat=-17.9&lon=122.2&r=99999&status=new,bogus&country=Australia&minFrp=50&q=Wales',
+    ),
+    {
+      limit: 1000,
+      near: { lat: -17.9, lon: 122.2, radiusKm: 2000 },
+      statuses: ['new'],
+      country: 'Australia',
+      minFrp: 50,
+      query: 'wales',
+    },
+  );
+  assert.deepEqual(parseFireWatchQuery('?lat=200&lon=1&limit=abc&minFrp=-3'), {
+    limit: 300,
+    near: null,
+    statuses: [],
+    country: '',
+    minFrp: 0,
+    query: '',
   });
-  assert.deepEqual(parseFireWatchQuery('?lat=200&lon=1&limit=abc'), { limit: 300, near: null, statuses: [] });
 });
+
 
 test('lists areas worldwide, most active first, labelled with their place', async () => {
   const { call } = setup();
@@ -91,6 +107,12 @@ test('a place filter keeps nearby areas and says how far each is', async () => {
   const { json } = await call('/?lat=-17.96&lon=122.24&r=100');
   assert.equal(json.counts.matched, 1);
   assert.ok(json.areas[0].distanceKm < 10);
+  const country = await call('/?country=Australia&q=new%20south');
+  assert.deepEqual(
+    country.json.areas.map((area) => area.place.label),
+    ['New South Wales, Australia'],
+  );
+  assert.equal((await call('/?minFrp=100')).json.counts.matched, 1);
   const statusOnly = await call('/?status=new');
   assert.deepEqual(statusOnly.json.areas.map((area) => area.status), ['new']);
 });

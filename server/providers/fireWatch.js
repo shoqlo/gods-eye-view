@@ -6,6 +6,9 @@
  *       &lat=..&lon=..&r=km             only areas within r km of a point,
  *                                       nearest first is the caller's choice
  *       &status=new,growing,...         only these statuses
+ *       &country=Australia              only this country (as labelled)
+ *       &minFrp=100                     only areas with at least this FRP in 24 h
+ *       &q=text                         place label contains text
  *   GET /api/fire-watch/area?id=fa_..   one area with its detections
  *
  * Built from the FIRMS proxy's 48 h of detections (readFirmsDetections), so it
@@ -67,10 +70,19 @@ export function parseFireWatchQuery(search) {
     .split(',')
     .map((value) => value.trim())
     .filter((value) => STATUSES.includes(value));
+  const minFrp = number('minFrp');
   return {
     limit: Math.min(MAX_LIMIT, Math.max(1, Math.round(limit ?? DEFAULT_LIMIT))),
     near,
     statuses,
+    country: String(params.get('country') ?? '')
+      .trim()
+      .slice(0, 120),
+    minFrp: minFrp !== null && minFrp > 0 ? minFrp : 0,
+    query: String(params.get('q') ?? '')
+      .trim()
+      .toLowerCase()
+      .slice(0, 80),
   };
 }
 
@@ -182,10 +194,25 @@ export function fireWatchProxy({
     let areas = data.areas;
     if (query.statuses.length)
       areas = areas.filter((area) => query.statuses.includes(area.status));
+    if (query.minFrp)
+      areas = areas.filter((area) => area.frp24 >= query.minFrp);
     if (query.near)
       areas = areas.filter(
         (area) => distanceKm(query.near, area.centroid) <= query.near.radiusKm,
       );
+    // Country and text match the place label, looked up (and cached) per
+    // area; only areas that passed the cheaper filters are labelled.
+    if (query.country || query.query)
+      areas = areas.filter((area) => {
+        const place = label({ ...area }).place;
+        if (query.country && place.country !== query.country) return false;
+        if (
+          query.query &&
+          !`${place.label} ${area.id}`.toLowerCase().includes(query.query)
+        )
+          return false;
+        return true;
+      });
     const listed = areas
       .slice(0, query.limit)
       .map((area) => label(listEntry(area, query.near)));

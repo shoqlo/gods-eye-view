@@ -163,13 +163,25 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   .row summary::-webkit-details-marker { display: none; }
   .row summary::marker { content: ""; }
   .row[open] summary, .row details[open] > summary { border-bottom: 1px solid var(--line); }
-  .band { flex: 0 0 4.75rem; font-size: .6875rem; letter-spacing: .08em; font-weight: 700; color: var(--band, var(--dim)); }
+  .band { flex: 0 0 5.25rem; font-size: .6875rem; letter-spacing: .08em; font-weight: 700; color: var(--band, var(--dim)); }
   .score { flex: 0 0 1.75rem; text-align: right; font-variant-numeric: tabular-nums; font-weight: 650; }
   .main { min-width: 0; flex: 1; }
   .name { display: block; font-weight: 600; }
   .star { color: var(--fire); margin-left: .25rem; }
   .meta, .why { display: block; color: var(--dim); font-size: .8125rem; }
   .why { color: #c2cfda; }
+  .live { display: block; color: var(--fire); font-size: .8125rem; font-weight: 600; }
+  .chart { flex: 0 0 6.5rem; align-self: center; }
+  .spark { width: 100%; height: 1.5rem; display: block; }
+  .spark rect { fill: #6b4a33; }
+  .spark rect.recent { fill: var(--fire); }
+  .sat svg circle.hot { fill: rgba(255, 138, 61, .35); stroke: rgba(255, 209, 102, .5); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .sat svg circle.hot.recent { fill: rgba(255, 70, 40, .8); stroke: #ffd166; }
+  .wx-trend { font-weight: 600; }
+  .alert { margin: 0 0 .75rem; padding: .625rem .75rem; border: 1px solid var(--fire); border-radius: .5rem; background: #2a1a0f; }
+  .alert button { margin-left: .5rem; }
+  .list-title { margin: 1.5rem 0 .25rem; font-size: 1.05rem; }
+  .list-sub { color: var(--dim); font-weight: 400; font-size: .8125rem; margin-left: .375rem; }
   .detail { padding: .5rem .75rem .75rem; }
   .detail ul { margin: 0 0 .5rem; padding-left: 1.1rem; }
   .detail p { margin: 0 0 .3rem; font-size: .8125rem; color: var(--dim); }
@@ -212,17 +224,22 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   @media (max-width: 30rem) {
     body { padding: 1rem .75rem 2.5rem; }
     .band { flex-basis: 4rem; }
-    .goal { min-height: 4.5rem; }
+    /* Compact goals so the list starts on the first screen. */
+    .goal-grid { grid-template-columns: 1fr 1fr; gap: .375rem; }
+    .goal { min-height: 0; padding: .5rem .625rem; }
+    .goal-hint { display: none; }
+    .chart { flex-basis: 4rem; }
+    .row summary { flex-wrap: wrap; }
   }
 </style>
 </head>
 <body>
-<a class="skip" href="#results">Skip to the fire list</a>
+<a class="skip" href="#lists">Skip to the fire list</a>
 <div class="wrap">
   <header class="top">
     <div>
       <h1>Wildfire Watch</h1>
-      <p class="lede">Live US wildfires, ranked by how much attention they need, with a fire-weather check for any place you care about.</p>
+      <p class="lede">Live fires worldwide from satellites, how each one is changing, live cameras nearby, and fire weather for any place you care about.</p>
     </div>
     <nav class="top-links" aria-label="Wildfire Watch">
       <a href="#help">How to use</a>
@@ -234,11 +251,12 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   <section aria-labelledby="goals-title">
     <h2 id="goals-title">What are you looking for?</h2>
     <div class="goal-grid" role="group" aria-labelledby="goals-title">
-      <button type="button" class="goal" data-goal="attention" aria-pressed="true"><span class="goal-title">Fires that need attention</span><span class="goal-hint">Every burning fire, highest risk first</span><span class="goal-count" data-count="attention"></span></button>
-      <button type="button" class="goal" data-goal="near" aria-pressed="false"><span class="goal-title">Fires near a place</span><span class="goal-hint">A town, an address or coordinates, with its fire weather</span><span class="goal-count" data-count="near"></span></button>
-      <button type="button" class="goal" data-goal="assets" aria-pressed="false"><span class="goal-title">Fires near infrastructure</span><span class="goal-hint">A datacenter or dam within 25 km, or downwind</span><span class="goal-count" data-count="assets"></span></button>
-      <button type="button" class="goal" data-goal="new" aria-pressed="false"><span class="goal-title">New fires</span><span class="goal-hint">Discovered in the last 3 days</span><span class="goal-count" data-count="new"></span></button>
-      <button type="button" class="goal" data-goal="watched" aria-pressed="false"><span class="goal-title">My watchlist</span><span class="goal-hint">Fires you starred here or on the 3D map</span><span class="goal-count" data-count="watched"></span></button>
+      <button type="button" class="goal" data-goal="world" aria-pressed="true"><span class="goal-title">Live fires worldwide</span><span class="goal-hint">Every fire satellites saw in 48 h, most active first</span><span class="goal-count" data-count="world"></span></button>
+      <button type="button" class="goal" data-goal="growing" aria-pressed="false"><span class="goal-title">Growing now</span><span class="goal-hint">New today, or burning harder than yesterday</span><span class="goal-count" data-count="growing"></span></button>
+      <button type="button" class="goal" data-goal="near" aria-pressed="false"><span class="goal-title">Near a place</span><span class="goal-hint">A town, an address or coordinates, with its fire weather</span><span class="goal-count" data-count="near"></span></button>
+      <button type="button" class="goal" data-goal="attention" aria-pressed="false"><span class="goal-title">US incidents by risk</span><span class="goal-hint">Official US fires, ranked by how much attention they need</span><span class="goal-count" data-count="attention"></span></button>
+      <button type="button" class="goal" data-goal="assets" aria-pressed="false"><span class="goal-title">Near infrastructure</span><span class="goal-hint">US fires with a datacenter or dam within 25 km, or downwind</span><span class="goal-count" data-count="assets"></span></button>
+      <button type="button" class="goal" data-goal="watched" aria-pressed="false"><span class="goal-title">My watchlist</span><span class="goal-hint">Fires you follow, with what changed since you last looked</span><span class="goal-count" data-count="watched"></span></button>
     </div>
   </section>
 
@@ -264,18 +282,22 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   <details class="refine" id="refine">
     <summary>Refine the list <span class="refine-count" id="refine-count"></span></summary>
     <div class="refine-grid">
-      <label>Search a name, county or ID<input id="q" type="search" autocomplete="off" maxlength="80" placeholder="e.g. Park, Butte, CA-BTU" /></label>
-      <label>State<select id="state"><option value="">All states</option></select></label>
-      <label>Risk band<select id="band">${BAND_OPTIONS.map(option).join('')}</select></label>
-      <label>Size<select id="acres"></select></label>
-      <label>Containment<select id="cont"></select></label>
+      <label>Search a place, name or ID<input id="q" type="search" autocomplete="off" maxlength="80" placeholder="e.g. Queensland, Park Fire" /></label>
+      <label data-for="areas">Country<select id="country"><option value="">All countries</option></select></label>
+      <label data-for="areas">Intensity<select id="frp"></select></label>
+      <label data-for="areas">How it is changing<select id="status-filter"></select></label>
+      <label data-for="incidents">US state<select id="state"><option value="">All states</option></select></label>
+      <label data-for="incidents">Risk band<select id="band">${BAND_OPTIONS.map(option).join('')}</select></label>
+      <label data-for="incidents">Size<select id="acres"></select></label>
+      <label data-for="incidents">Containment<select id="cont"></select></label>
       <label>Order<select id="sort"></select></label>
     </div>
-    <p class="note">How missing data is treated: a size filter hides fires with no reported size. The containment filter keeps fires that have no containment report, which is about half of them.</p>
+    <p class="note" data-for="areas">Intensity is fire radiative power: the heat the satellites measured, in megawatts, added up over the last 24 hours. A large grass fire might reach a few hundred; a major forest fire, thousands.</p>
+    <p class="note" data-for="incidents">How missing data is treated: a size filter hides fires with no reported size. The containment filter keeps fires that have no containment report, which is about half of them.</p>
   </details>
 
+  <p id="watch-alert" class="alert" role="status" hidden></p>
   <div class="bar">
-    <p id="summary" class="summary" aria-live="polite"></p>
     <div class="actions">
       <button type="button" id="clear" hidden>Clear filters</button>
       <button type="button" id="copy-link">Copy link to this view</button>
@@ -284,8 +306,20 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
       <span id="flash" class="flash" role="status"></span>
     </div>
   </div>
-  <p id="empty" class="empty" hidden></p>
-  <ul id="results" class="list" aria-label="Fires"></ul>
+  <div id="lists">
+    <section id="areas-section" aria-labelledby="areas-title">
+      <h2 id="areas-title" class="list-title">Fire areas seen by satellite <span class="list-sub">worldwide, last 48 hours</span></h2>
+      <p id="areas-summary" class="summary" aria-live="polite"></p>
+      <p id="areas-empty" class="empty" hidden></p>
+      <ul id="areas" class="list" aria-label="Fire areas"></ul>
+    </section>
+    <section id="incidents-section" aria-labelledby="incidents-title">
+      <h2 id="incidents-title" class="list-title">US incidents <span class="list-sub">official perimeters, ranked by risk</span></h2>
+      <p id="summary" class="summary" aria-live="polite"></p>
+      <p id="empty" class="empty" hidden></p>
+      <ul id="results" class="list" aria-label="US incidents"></ul>
+    </section>
+  </div>
 
   <section id="help" class="help" aria-labelledby="help-title">
     <h2 id="help-title">How to use Wildfire Watch</h2>
@@ -296,7 +330,27 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
     </ol>
     <p>The list refreshes every five minutes. <em>Copy link to this view</em> gives a colleague exactly what you see; <em>Download CSV</em> saves the list for a report or for analysis.</p>
 
-    <details><summary>What the score means</summary><div>
+    <details><summary>Live fires worldwide: what the satellites show</summary><div>
+      <p>NASA's satellites (VIIRS on NOAA-20 and NOAA-21, and MODIS) detect heat from fires about twice a day for every place on Earth. Wildfire Watch groups detections that touch into <strong>fire areas</strong> of up to about 50 km, names the state and country, and refreshes as new passes arrive (each pass reaches us about three hours after the satellite flew over).</p>
+      <p>Each area shows how it is changing: the fire power measured in the last 24 hours against the 24 hours before.</p>
+      <table>
+        <tr><th>Status</th><th>Means</th></tr>
+        <tr><td>New today</td><td>First detected in the last 24 hours</td></tr>
+        <tr><td>Growing +N%</td><td>Burning at least 25% harder than the day before</td></tr>
+        <tr><td>Steady</td><td>Within 25% of the day before</td></tr>
+        <tr><td>Easing −N%</td><td>At least 25% weaker than the day before</td></tr>
+        <tr><td>Quiet</td><td>Nothing detected for 18 hours: out, or hidden by cloud or smoke</td></tr>
+      </table>
+      <p>The small chart on each area is its fire power over the last 48 hours in 3-hour steps, newest on the right. Gaps are normal: they are the hours between satellite passes.</p>
+      <p>Be careful: satellite heat is not proof of a wildfire. Crop and land-clearing burns, gas flares and industry also show, especially in Africa and South Asia. Use <em>View from space</em> and the cameras to judge.</p>
+    </div></details>
+
+    <details><summary>Watching a fire develop</summary><div>
+      <p>Press <strong>Watch</strong> on a fire area to follow it. While the page is open it refreshes every five minutes; each area then shows how many new detections arrived since you opened the page, and a banner at the top tells you when a fire you follow has new detections. The browser tab shows the count too.</p>
+      <p><strong>View from space</strong> shows the latest satellite image with every detection as a dot (bright for the last 24 hours), with a date stepper to go back day by day. <strong>Live cameras</strong> show the nearest public cameras, refreshed every 30 seconds. Cameras exist only in some regions (California, New South Wales, parts of North America and Europe), and satellites see a place only a few times a day, so true minute-by-minute video of a fire exists only where a camera happens to look at it.</p>
+    </div></details>
+
+    <details><summary>What the score means (US incidents)</summary><div>
       <p>Each burning fire gets a score from 0 to 100 for how much attention it warrants. It is built from four parts, each scored 0 to 100:</p>
       <table>
         <tr><th>Part</th><th>Weight</th><th>What it looks at</th></tr>
@@ -328,7 +382,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
       <ul>
         <li>It does not forecast where a fire will spread.</li>
         <li>It is not a life-safety tool. It does not replace an evacuation order or an official warning; follow your local authorities.</li>
-        <li>The fire list covers US fires in the national incident feed only. Fire weather works anywhere.</li>
+        <li>Live fires worldwide are satellite heat detections, not confirmed wildfires, and arrive a few hours after each pass. The US incident list and its risk score cover the US only. Fire weather works anywhere.</li>
         <li>Infrastructure means datacenters and dams, not homes or people. A fire heading for a town with neither will score lower than it should.</li>
         <li>The wind comes from a coarse global model and cannot see valleys or slopes.</li>
       </ul>
@@ -341,7 +395,10 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
 
     <details><summary>Where the data comes from</summary><div>
       <ul>
-        <li>Fires and perimeters: National Interagency Fire Center (WFIGS), public domain.</li>
+        <li>Live fires worldwide: NASA FIRMS active fire data (VIIRS and MODIS), public domain. We acknowledge the use of data from NASA's Fire Information for Resource Management System (FIRMS).</li>
+        <li>Place names for fire areas: Natural Earth, public domain.</li>
+        <li>Cameras: ALERTCalifornia (UC San Diego), Live Traffic NSW (Transport for NSW), Caltrans and the other public operators named on each camera.</li>
+        <li>US fires and perimeters: National Interagency Fire Center (WFIGS), public domain.</li>
         <li>Wind for the score: NOAA GFS, public domain.</li>
         <li>Infrastructure: OpenStreetMap contributors (ODbL 1.0).</li>
         <li>Fire weather for a place: Open-Meteo (CC BY 4.0).</li>

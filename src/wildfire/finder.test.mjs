@@ -99,11 +99,14 @@ const zones = [
   },
 ];
 
+/** The US incident list, ranked by risk (the worldwide list is the default). */
+const incidentCriteria = () => withGoal(defaultCriteria(), 'attention');
+
 const ids = (result) => result.rows.map((row) => row.zone.id);
 const context = { now: NOW, bands: RISK_BANDS };
 
 test('the default view is every fire in the engine order', () => {
-  const result = findFires(zones, defaultCriteria(), context);
+  const result = findFires(zones, incidentCriteria(), context);
   assert.deepEqual(ids(result), ['park', 'smith', 'sisi', 'nowhere']);
   assert.equal(result.needsPlace, false);
 });
@@ -116,11 +119,11 @@ test('the finder uses the same band floors as the engine', () => {
 });
 
 test('"near a place" waits for a place, then keeps fires within the radius, nearest first', () => {
-  const waiting = findFires(zones, withGoal(defaultCriteria(), 'near'), context);
+  const waiting = findFires(zones, withGoal(incidentCriteria(), 'near'), context);
   assert.equal(waiting.needsPlace, true);
   assert.deepEqual(waiting.rows, []);
 
-  const near = { ...withGoal(defaultCriteria(), 'near'), place: REDDING, radiusKm: 250 };
+  const near = { ...withGoal(incidentCriteria(), 'near'), place: REDDING, radiusKm: 250 };
   const result = findFires(zones, near, context);
   assert.deepEqual(ids(result), ['park', 'smith']);
   assert.ok(result.rows[0].distanceKm < result.rows[1].distanceKm);
@@ -131,17 +134,17 @@ test('"near a place" waits for a place, then keeps fires within the radius, near
 });
 
 test('"near infrastructure" keeps fires with assets close or downwind, most exposed first', () => {
-  const result = findFires(zones, withGoal(defaultCriteria(), 'assets'), context);
+  const result = findFires(zones, withGoal(incidentCriteria(), 'assets'), context);
   assert.deepEqual(ids(result), ['park', 'sisi']);
 });
 
 test('"new fires" keeps fires discovered in the last three days, newest first', () => {
-  const result = findFires(zones, withGoal(defaultCriteria(), 'new'), context);
+  const result = findFires(zones, withGoal(incidentCriteria(), 'new'), context);
   assert.deepEqual(ids(result), ['park', 'sisi']);
 });
 
 test('"my watchlist" keeps only watched fires', () => {
-  const result = findFires(zones, withGoal(defaultCriteria(), 'watched'), {
+  const result = findFires(zones, withGoal(incidentCriteria(), 'watched'), {
     ...context,
     watched: new Set(['sisi', 'gone']),
   });
@@ -149,7 +152,7 @@ test('"my watchlist" keeps only watched fires', () => {
 });
 
 test('refinements narrow the list and treat missing data as documented', () => {
-  const base = defaultCriteria();
+  const base = incidentCriteria();
   assert.deepEqual(ids(findFires(zones, { ...base, state: 'CA' }, context)), ['park', 'smith']);
   assert.deepEqual(ids(findFires(zones, { ...base, minBand: 'elevated' }, context)), ['park', 'smith']);
   // A size floor hides fires with no reported size.
@@ -166,14 +169,14 @@ test('refinements narrow the list and treat missing data as documented', () => {
 });
 
 test('sorting by size or newest puts unknown values last', () => {
-  const bySize = findFires(zones, { ...defaultCriteria(), sort: 'size' }, context);
+  const bySize = findFires(zones, { ...incidentCriteria(), sort: 'size' }, context);
   assert.deepEqual(ids(bySize), ['park', 'smith', 'nowhere', 'sisi']);
-  const byNewest = findFires(zones, { ...defaultCriteria(), sort: 'newest' }, context);
+  const byNewest = findFires(zones, { ...incidentCriteria(), sort: 'newest' }, context);
   assert.deepEqual(ids(byNewest), ['park', 'sisi', 'smith', 'nowhere']);
 });
 
 test('switching goal keeps the refinements and the place, clearing keeps the goal', () => {
-  const refined = { ...defaultCriteria(), state: 'CA', query: 'x', place: REDDING };
+  const refined = { ...incidentCriteria(), state: 'CA', query: 'x', place: REDDING };
   const switched = withGoal(refined, 'new');
   assert.equal(switched.goal, 'new');
   assert.equal(switched.sort, 'newest');
@@ -187,34 +190,34 @@ test('switching goal keeps the refinements and the place, clearing keeps the goa
 });
 
 test('the summary sentence says what is on screen and why', () => {
-  const near = { ...withGoal(defaultCriteria(), 'near'), place: REDDING, minBand: 'high' };
+  const near = { ...withGoal(incidentCriteria(), 'near'), place: REDDING, minBand: 'high' };
   assert.equal(
     describeView(near, { shown: 1, total: 4, bands: RISK_BANDS }),
     '1 of 4 fires · within 100 km of Redding, California · High or above',
   );
   assert.equal(
-    describeView(defaultCriteria(), { shown: 4, total: 4, bands: RISK_BANDS }),
+    describeView(incidentCriteria(), { shown: 4, total: 4, bands: RISK_BANDS }),
     '4 fires burning now · highest risk first',
   );
   assert.equal(
-    describeView({ ...defaultCriteria(), state: 'OR', minAcres: 1000 }, { shown: 0, total: 4 }),
+    describeView({ ...incidentCriteria(), state: 'OR', minAcres: 1000 }, { shown: 0, total: 4 }),
     '0 of 4 fires · Oregon · at least 1,000 acres',
   );
 });
 
 test('empty results explain themselves for each goal', () => {
-  assert.match(emptyHint(withGoal(defaultCriteria(), 'near'), { total: 4 }), /Type a town/);
+  assert.match(emptyHint(withGoal(incidentCriteria(), 'near'), { total: 4 }), /Type a town/);
   assert.match(
-    emptyHint({ ...withGoal(defaultCriteria(), 'near'), place: REDDING, radiusKm: 50 }, { total: 4 }),
+    emptyHint({ ...withGoal(incidentCriteria(), 'near'), place: REDDING, radiusKm: 50 }, { total: 4 }),
     /No reported fire within 50 km of Redding, California\. Try 100 km\./,
   );
-  assert.match(emptyHint(withGoal(defaultCriteria(), 'watched'), { total: 4 }), /watchlist is empty/);
-  assert.match(emptyHint(defaultCriteria(), { total: 0 }), /no active fire/);
+  assert.match(emptyHint(withGoal(incidentCriteria(), 'watched'), { total: 4 }), /watchlist is empty/);
+  assert.match(emptyHint(incidentCriteria(), { total: 0 }), /no active fire/);
 });
 
 test('a view survives the trip through a shared link', () => {
   const view = {
-    ...withGoal(defaultCriteria(), 'near'),
+    ...withGoal(incidentCriteria(), 'near'),
     place: REDDING,
     radiusKm: 250,
     state: 'CA',
@@ -236,14 +239,14 @@ test('a malformed link falls back to defaults field by field', () => {
     '?goal=hack&lat=999&lon=1&r=-5&st=California&band=ultra&acres=abc&cont=500&sort=chaos&q=' +
       'x'.repeat(500),
   );
-  assert.equal(back.goal, 'attention');
+  assert.equal(back.goal, 'world');
   assert.equal(back.place, null);
   assert.equal(back.radiusKm, 1);
   assert.equal(back.state, '');
   assert.equal(back.minBand, '');
   assert.equal(back.minAcres, 0);
   assert.equal(back.hideContainedPct, 100);
-  assert.equal(back.sort, 'risk');
+  assert.equal(back.sort, 'activity');
   assert.equal(back.query.length, 80);
 });
 
@@ -286,7 +289,7 @@ test('the watchlist is read defensively and toggled immutably', () => {
 });
 
 test('the CSV is escaped, formula-safe and self-describing', () => {
-  const result = findFires(zones, defaultCriteria(), context);
+  const result = findFires(zones, incidentCriteria(), context);
   const csv = toCsv(result.rows, { generatedAt: NOW, riskVersion: '1.0.0' });
   const lines = csv.trimEnd().split('\r\n');
   assert.equal(lines.length, 5);
@@ -297,7 +300,7 @@ test('the CSV is escaped, formula-safe and self-describing', () => {
   assert.match(lines[4], /^4,"'=HYPERLINK\(""http:\/\/example\.test"",""click""\)",/);
   // Negative numbers are numbers, not text, and are left alone.
   assert.match(lines[1], /,-121\.8,/);
-  assert.equal(csvFileName(withGoal(defaultCriteria(), 'near'), NOW), 'wildfire-watch-2026-08-14-near.csv');
+  assert.equal(csvFileName(withGoal(incidentCriteria(), 'near'), NOW), 'wildfire-watch-2026-08-14-near.csv');
 });
 
 test('fire weather is described in plain words', () => {
@@ -322,7 +325,7 @@ test('fire weather is described in plain words', () => {
 });
 
 test('the globe overview frames every listed fire', () => {
-  const result = findFires(zones, defaultCriteria(), context);
+  const result = findFires(zones, incidentCriteria(), context);
   const view = rowsView(result.rows);
   // Park, Smith and Sisi have positions; the fourth has none and is ignored.
   assert.ok(Math.abs(view.point.lat - (39.95 + 43.9) / 2) < 1e-9);

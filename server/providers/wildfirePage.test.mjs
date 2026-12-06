@@ -157,12 +157,15 @@ test('HEAD answers the scripts without a body too', () => {
   assert.equal(res.body, undefined);
 });
 
-test('the page reads only the fire list, fire weather and place search', () => {
+test('the page reads only its own fire, weather, place and camera routes', () => {
   const endpoints = [...SERVED.matchAll(/\/api\/[\w-]+(?:\/[\w-]+)*/g)].map(
     (match) => match[0],
   );
   assert.deepEqual([...new Set(endpoints)].sort(), [
+    '/api/cctv/frame',
+    '/api/cctv/sources',
     '/api/fire-risk',
+    '/api/fire-watch',
     '/api/fire-weather',
     '/api/geocode',
   ]);
@@ -205,7 +208,7 @@ test('the document links only to itself, its script and the globe', () => {
     (match) => match[1],
   );
   const internal = [...new Set(hrefs.filter((href) => !href.startsWith('data:')))].sort();
-  assert.deepEqual(internal, ['#help', '#results', '/', '/wildfire/app.js']);
+  assert.deepEqual(internal, ['#help', '#lists', '/', '/wildfire/app.js']);
 });
 
 test('the scripts reach only the outside hosts the policy names', () => {
@@ -240,7 +243,8 @@ test('the location view is honest about what it is and who supplies it', () => {
   assert.match(APP_JS, /not live video/);
   assert.match(WILDFIRE_PAGE_HTML, /NASA GIBS/);
   assert.match(SERVED, /ALERTCalifornia/);
-  assert.match(APP_JS, /covers California only/);
+  assert.match(SERVED, /Cameras exist only in some regions/);
+  assert.match(SERVED, /not a confirmed wildfire|not confirmed wildfires|not proof of a wildfire/);
   assert.match(APP_JS, /may not be looking at the fire/);
 });
 
