@@ -154,6 +154,24 @@ globalThis.fetch = async (input) => {
       areas: list,
     });
   }
+  if (url.startsWith('/api/fire-alerts'))
+    return reply({
+      sources: [{ id: 'nsw-rfs', ok: true }],
+      incidents: [
+        {
+          id: 'nsw-rfs:1',
+          agency: 'NSW Rural Fire Service',
+          title: 'BELLS LINE OF ROAD',
+          alertLevel: 'Watch and Act',
+          status: 'Out of control',
+          sizeHa: 850,
+          updated: '6 Dec 2026 09:11',
+          lat: -33.21,
+          lon: 150.41,
+          link: 'https://www.rfs.nsw.gov.au/fire-information/fires-near-me',
+        },
+      ],
+    });
   if (url.startsWith('/api/cctv/sources'))
     return reply({
       sources: [
@@ -289,7 +307,9 @@ test('View from space draws the detections on the satellite frame', async () => 
   space.click();
   await settle(() => kimberley.querySelector('.sat svg circle'), 'the detection dots');
   assert.equal(kimberley.querySelectorAll('.sat svg circle.recent').length, 1);
-  assert.match(kimberley.querySelector('.sat img').getAttribute('src'), /^https:\/\/gibs\.earthdata\.nasa\.gov\//);
+  assert.match(kimberley.querySelector('.loc > .sat img').getAttribute('src'), /^https:\/\/gibs\.earthdata\.nasa\.gov\//);
+  // The Kimberley is under Himawari: the 10-minute loop is offered too.
+  assert.match(kimberley.querySelector('.orbit').textContent, /Watch from orbit: Himawari, every 10 minutes/);
   details.open = false;
 });
 
@@ -394,4 +414,28 @@ test('Download CSV saves the fire areas on screen', async () => {
   assert.match(csv, /^﻿?rank,place,country,status,change_pct/);
   assert.equal(csv.trim().split('\r\n').length, 4);
   assert.match(text('flash'), /Saved 3 fire areas/);
+});
+
+test('"Watch live" lists fire areas that have a public camera in reach', async () => {
+  goal('cameras').click();
+  await settle(() => areaRows().length === 1, 'the camera list');
+  assert.equal(areaRows()[0].dataset.id, 'fa_nsw');
+  assert.match(text('areas-summary'), /^1 fire area with a public camera within 60 km/);
+  assert.match(areaRows()[0].textContent, /1 public camera within 60 km: watch it live/);
+});
+
+test('a fire area shows the official alert and, when opened, its outlook', async () => {
+  const nsw = areaRows().find((row) => row.dataset.id === 'fa_nsw');
+  assert.match(nsw.textContent, /Official: Watch and Act · Out of control · 850 ha · NSW Rural Fire Service/);
+  const details = nsw.querySelector('details');
+  details.open = true;
+  details.dispatchEvent(new Event('toggle'));
+  const detail = nsw.querySelector('.detail');
+  assert.match(detail.textContent, /What the fire service says/);
+  assert.match(detail.querySelector('a[href^="https://www.rfs.nsw.gov.au"]').textContent, /Official incident information/);
+  await settle(() => detail.querySelector('.outlook')?.dataset.outlook, 'the outlook');
+  // New fire + rising fire weather (+45%) → likely to intensify.
+  assert.equal(detail.querySelector('.outlook').dataset.outlook, 'intensify');
+  assert.match(detail.querySelector('.outlook').textContent, /Likely to intensify.*rising \(\+45%\)/s);
+  details.open = false;
 });

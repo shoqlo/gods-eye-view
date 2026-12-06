@@ -15,6 +15,7 @@ filter and an order, and shows how many fires it would list.
 | Choose | You get | In this order |
 | --- | --- | --- |
 | **Live fires worldwide** (default) | Every place NASA's satellites saw burning in the last 48 h, grouped into fire areas | Most active first |
+| **Watch live** | Burning areas with a public camera within 60 km | Most active first |
 | **Growing now** | Fire areas new today, or burning harder than the day before | Newest, then biggest rise |
 | **US incidents by risk** | Every burning US fire in the national incident feed, with its risk score | Highest risk score first |
 | **Fires near a place** | The fire weather for that place, then the fires within the distance you pick | Nearest first |
@@ -53,6 +54,19 @@ Be careful with two things. Satellite heat is not proof of a wildfire: crop burn
 flares and industry also show. And satellites see each place only a few times a day, so
 "live" means within a few hours; minute-by-minute pictures exist only where a public
 camera happens to be near and pointing the right way.
+
+### When you open a fire area
+
+- **What the fire service says**: where an official agency feed covers the place (the US,
+  and New South Wales today), the incident's warning level, status, size and a link.
+- **Outlook for the next 24 hours**: the fire's own trend combined with the fire weather
+  where it burns, as a percentage change. *Likely to intensify*, *Likely to keep easing*,
+  *Growing, but the weather is turning against it*, *Quiet, but could reignite* or
+  *Holding steady*. A rule of thumb, not a spread forecast.
+- **Watch from orbit**: over the Americas, Asia and Australia, the last three hours from a
+  geostationary satellite (GOES or Himawari), one frame every 10 minutes, played as a loop.
+  Switch between smoke and cloud (visible) and heat (infrared). Pixels are 1–2 km, so it
+  shows plumes and the fire's glow, not flames; Europe and Africa have no such layer yet.
 
 Refine the worldwide list by **country**, **intensity** (megawatts in 24 h) or
 **status**.

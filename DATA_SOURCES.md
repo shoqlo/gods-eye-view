@@ -287,6 +287,13 @@ before to report new / growing / steady / easing / quiet, and labels each area w
 its state and country from the bundled Natural Earth packs (public domain). Satellite
 heat detections include crop burning, gas flares and industry; the route's
 `limitations[]` and the finder say so.
+
+**Official fire alerts** (`/api/fire-alerts`): NSW Rural Fire Service major incidents
+(`www.rfs.nsw.gov.au/feeds/majorIncidents.json`, public, keyless; © State of New South
+Wales (NSW RFS), shown with a link to the official incident page). Matched to a fire area
+within 25 km. **Geostationary loops** in the finder are NASA GIBS layers
+(GOES-East/West ABI GeoColor and FireTemp, Himawari AHI Band 3 and Band 13), loaded by the
+reader's browser every 10 minutes.
 The former bundled 2026-05-25 snapshot was removed 2026-07-16.
 
 ### Natural Earth physical regions (`natural_earth/`)

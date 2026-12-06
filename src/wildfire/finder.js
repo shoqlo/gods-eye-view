@@ -18,6 +18,7 @@
 export const GOALS = Object.freeze([
   Object.freeze({ id: 'world', sort: 'activity' }),
   Object.freeze({ id: 'growing', sort: 'change' }),
+  Object.freeze({ id: 'cameras', sort: 'activity' }),
   Object.freeze({ id: 'attention', sort: 'risk' }),
   Object.freeze({ id: 'near', sort: 'distance' }),
   Object.freeze({ id: 'assets', sort: 'exposure' }),
@@ -242,7 +243,7 @@ export function refinementCount(criteria) {
  * (official perimeters, ranked by risk), or both.
  */
 export function goalShows(goalId) {
-  if (goalId === 'world' || goalId === 'growing')
+  if (goalId === 'world' || goalId === 'growing' || goalId === 'cameras')
     return { areas: true, incidents: false };
   if (goalId === 'near' || goalId === 'watched')
     return { areas: true, incidents: true };
@@ -932,6 +933,8 @@ export function findAreas(areas, criteria, context = {}) {
       !matchesWatched(area, context.watchedAreas)
     )
       continue;
+    if (criteria.goal === 'cameras' && !(context.cameraCount?.(area) > 0))
+      continue;
     if (!matchesAreaQuery(area, criteria.query)) continue;
     if (criteria.country && area.place?.country !== criteria.country) continue;
     if (criteria.minFrp > 0 && !(area.frp24 >= criteria.minFrp)) continue;
@@ -1054,6 +1057,10 @@ export function describeAreasView(criteria, { shown, total } = {}) {
     );
   else if (criteria.goal === 'watched')
     parts.push(`${noun(shown)} on your watchlist`);
+  else if (criteria.goal === 'cameras')
+    parts.push(
+      `${noun(shown)} with a public camera within ${CAMERA_RADIUS_KM} km`,
+    );
   else {
     const where = criteria.country ? '' : ' worldwide';
     parts.push(
@@ -1088,6 +1095,8 @@ export function areaEmptyHint(criteria, { total } = {}) {
     return 'You are not watching any fire area yet. Open one and press Watch to follow it here.';
   if (criteria.goal === 'growing')
     return 'No fire area is new or growing right now.';
+  if (criteria.goal === 'cameras')
+    return 'No burning area has a public camera within reach right now. Cameras exist only where an operator publishes them; use View from space instead.';
   return 'No fire area matches these filters. Clear them to see every area.';
 }
 
@@ -1199,4 +1208,226 @@ export function areasToCsv(rows, { generatedAt } = {}) {
     );
   });
   return `${lines.join('\r\n')}\r\n`;
+}
+
+/* ------------------------------------------------ cameras, alerts, outlook */
+
+/** How far a camera may be from a fire and still count as "watching" it. */
+export const CAMERA_RADIUS_KM = 60;
+/** How far an official incident may be from a fire area and still match it. */
+export const OFFICIAL_MATCH_KM = 25;
+
+/** Cameras within `km` of a point, nearest first. */
+export function camerasNear(point, cameras, km = CAMERA_RADIUS_KM) {
+  if (!validPoint(point)) return [];
+  const out = [];
+  for (const camera of Array.isArray(cameras) ? cameras : []) {
+    if (!validPoint(camera)) continue;
+    // A cheap latitude test first: the camera catalog holds thousands.
+    if (Math.abs(camera.lat - point.lat) > km / 100) continue;
+    const distance = distanceKm(point, camera);
+    if (distance <= km) out.push({ camera, km: distance });
+  }
+  return out.sort((a, b) => a.km - b.km);
+}
+
+/** The nearest official incident within `km` of a point, or null. */
+export function officialNear(point, incidents, km = OFFICIAL_MATCH_KM) {
+  let best = null;
+  if (!validPoint(point)) return best;
+  for (const incident of Array.isArray(incidents) ? incidents : []) {
+    if (!validPoint(incident)) continue;
+    const distance = distanceKm(point, incident);
+    if (distance <= km && (!best || distance < best.km))
+      best = { incident, km: distance };
+  }
+  return best;
+}
+
+/** "Advice · Being controlled · 139 ha · NSW Rural Fire Service". */
+export function officialText(incident) {
+  return [
+    incident.alertLevel && incident.alertLevel !== 'Not Applicable'
+      ? incident.alertLevel
+      : null,
+    incident.status,
+    finite(incident.sizeHa)
+      ? `${incident.sizeHa.toLocaleString('en-US')} ha`
+      : null,
+    incident.agency,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+const DANGER_RANK = Object.freeze({
+  low: 0,
+  moderate: 1,
+  high: 2,
+  very_high: 3,
+  extreme: 4,
+});
+
+/**
+ * What is likely next for a fire area, from two signals: how the fire itself
+ * changed over the last day, and whether the fire weather where it burns gets
+ * worse or better over the next day. A rule of thumb, not a forecast.
+ * @param {{status: string}} area
+ * @param {?{danger: string, trend?: {direction: string, changePct: ?number}}} weather
+ */
+export function fireOutlook(area, weather) {
+  const fireUp = area.status === 'growing' || area.status === 'new';
+  const fireDown = area.status === 'easing' || area.status === 'quiet';
+  const direction = weather?.trend?.direction ?? 'unknown';
+  const rank = DANGER_RANK[weather?.danger] ?? null;
+  const weatherChangePct = finite(weather?.trend?.changePct)
+    ? weather.trend.changePct
+    : null;
+  const pct =
+    weatherChangePct === null
+      ? ''
+      : ` (${weatherChangePct > 0 ? '+' : ''}${weatherChangePct}%)`;
+  const dangerWord = weather?.danger ? weather.danger.replace('_', ' ') : '';
+  if (rank === null)
+    return {
+      outlook: 'uncertain',
+      headline: 'Outlook unknown',
+      detail:
+        "Fire weather for this spot is not available, so only the fire's own trend is known.",
+      weatherChangePct,
+    };
+  const weatherUp =
+    direction === 'rising' || (direction !== 'falling' && rank >= 3);
+  const weatherDown =
+    direction === 'falling' || (direction !== 'rising' && rank <= 1);
+  const rising = direction === 'rising' ? `rising${pct}` : dangerWord;
+  const falling = direction === 'falling' ? `falling${pct}` : dangerWord;
+  if (fireUp && weatherUp)
+    return {
+      outlook: 'intensify',
+      headline: 'Likely to intensify',
+      detail: `The fire is ${area.status === 'new' ? 'new' : 'growing'} and fire weather here is ${rising} over the next 24 hours.`,
+      weatherChangePct,
+    };
+  if (fireDown && weatherDown)
+    return {
+      outlook: 'ease',
+      headline: 'Likely to keep easing',
+      detail: `The fire is ${area.status === 'quiet' ? 'quiet' : 'easing'} and fire weather is ${falling}.`,
+      weatherChangePct,
+    };
+  if (fireUp && weatherDown)
+    return {
+      outlook: 'slowing',
+      headline: 'Growing, but the weather is turning against it',
+      detail: `Fire weather is ${falling}; watch for the growth to slow.`,
+      weatherChangePct,
+    };
+  if (fireDown && weatherUp)
+    return {
+      outlook: 'flare',
+      headline:
+        area.status === 'quiet'
+          ? 'Quiet, but could reignite'
+          : 'Easing, but could flare up',
+      detail: `Fire weather is ${rising} over the next 24 hours.`,
+      weatherChangePct,
+    };
+  return {
+    outlook: 'hold',
+    headline: 'Holding steady',
+    detail: `Neither the fire nor the weather is clearly changing (fire weather ${dangerWord}, ${direction}${pct}).`,
+    weatherChangePct,
+  };
+}
+
+/* ------------------------------------------- geostationary "watch from orbit" */
+
+/**
+ * Geostationary satellites NASA GIBS serves every 10 minutes, with the layer
+ * to watch by day (true colour or visible) and the one that shows heat.
+ * Sub-satellite longitudes: GOES-East 75.2° W, GOES-West 137.2° W, Himawari
+ * 140.7° E. Europe, Africa and western Asia have no GIBS geostationary layer.
+ */
+export const GEOSTATIONARY = Object.freeze([
+  Object.freeze({
+    id: 'goes-east',
+    name: 'GOES-East',
+    lon: -75.2,
+    visible: 'GOES-East_ABI_GeoColor',
+    heat: 'GOES-East_ABI_FireTemp',
+  }),
+  Object.freeze({
+    id: 'goes-west',
+    name: 'GOES-West',
+    lon: -137.2,
+    visible: 'GOES-West_ABI_GeoColor',
+    heat: 'GOES-West_ABI_FireTemp',
+  }),
+  Object.freeze({
+    id: 'himawari',
+    name: 'Himawari',
+    lon: 140.7,
+    visible: 'Himawari_AHI_Band3_Red_Visible_1km',
+    heat: 'Himawari_AHI_Band13_Clean_Infrared',
+  }),
+]);
+
+/** Beyond this from the sub-satellite point the view is too oblique to use. */
+const GEO_MAX_LON_DEG = 70;
+const GEO_MAX_LAT_DEG = 65;
+
+/** The geostationary satellite that sees a point best, or null. */
+export function geostationaryFor(point) {
+  if (!validPoint(point) || Math.abs(point.lat) > GEO_MAX_LAT_DEG) return null;
+  let best = null;
+  let bestGap = GEO_MAX_LON_DEG;
+  for (const satellite of GEOSTATIONARY) {
+    const gap = Math.abs(((point.lon - satellite.lon + 540) % 360) - 180);
+    if (gap <= bestGap) {
+      bestGap = gap;
+      best = satellite;
+    }
+  }
+  return best;
+}
+
+/**
+ * Frame times for a time-lapse, oldest first: every `stepMin` minutes over
+ * the last `count` steps, ending `latencyMin` before `now` (GIBS publishes a
+ * frame about half an hour to an hour after it is taken; missing frames are
+ * skipped by the page).
+ */
+export function geoFrameTimes(
+  now,
+  { count = 18, stepMin = 10, latencyMin = 30 } = {},
+) {
+  if (!finite(now)) return [];
+  const step = stepMin * 60_000;
+  const newest = Math.floor((now - latencyMin * 60_000) / step) * step;
+  const times = [];
+  for (let i = count - 1; i >= 0; i -= 1)
+    times.push(new Date(newest - i * step).toISOString().replace('.000Z', 'Z'));
+  return times;
+}
+
+/** A box around a fire wide enough for 1–2 km geostationary pixels. */
+export function geoBounds(area, minSpanDeg = 1.2) {
+  const box = area?.bounds;
+  const centre = area?.centroid;
+  if (!validPoint(centre)) return null;
+  const halfLat = Math.max(
+    minSpanDeg / 2,
+    box ? (box.north - box.south) * 0.9 : 0,
+  );
+  const halfLon = Math.max(
+    minSpanDeg / 2 / Math.max(0.3, Math.cos((centre.lat * Math.PI) / 180)),
+    box ? (box.east - box.west) * 0.9 : 0,
+  );
+  return {
+    west: centre.lon - halfLon,
+    east: centre.lon + halfLon,
+    south: Math.max(-89, centre.lat - halfLat),
+    north: Math.min(89, centre.lat + halfLat),
+  };
 }

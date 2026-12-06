@@ -117,6 +117,7 @@ what users ask for.
 | **1. Finder** | The five goals, refine, place search with fire weather, shared watchlist, copy link, CSV, on-page help | Claude | Done |
 | **2. Go live, privately** | Server and domain; first deploy against real data; 3–5 invited users; fix what they hit | Operator, with Claude | Next |
 | **1b. Live worldwide** | Keyless worldwide fire detections; fire areas with a 24 h trend (`/api/fire-watch`); "Live fires worldwide" and "Growing now"; cameras near any fire from every network; satellite view with detections; watchlist alerts and live change; fire-weather trend | Claude | Done |
+| **1c. Global watch** | Official alerts feed layer (`/api/fire-alerts`, NSW RFS first); outlook from fire trend + fire-weather trend; "Watch live" goal; wildfire camera profile (~5,000 cameras incl. all Caltrans districts); geostationary 10-minute loop (GOES-East/West, Himawari) | Claude | Done |
 | **3. After feedback** | Choose from: overview map, watchlists that follow the login, email alerts for watched places, fire weather inside the index (computed from public-domain GFS), population exposure, Europe via EFFIS | Decided by Phase 2 | Later |
 
 Phases 0 and 1 are built and tested against sample data. Phase 2 is the first
@@ -151,6 +152,13 @@ a reasonable later step; none is needed to answer the sentence in section 1.
 - **Satellite heat is not a confirmed wildfire.** Crop burning, gas flares and
   industry show too, mostly in Africa and South Asia. The page says so; a land-cover
   or known-flare mask would reduce it.
+- **Cameras are where roads and wildfire networks are, not where fires are.** On a
+  December day only 3 of the 1,000 most active fire areas had a public camera within
+  60 km. Geostationary loops (every 10 min) are the global way to watch, but cover only
+  the Americas, Asia and Australia in NASA GIBS; Europe and Africa need Meteosat.
+- **Official alerts cover the US and New South Wales.** Canada's public CWFIS service
+  offers satellite hotspots, not agency incidents. Next candidates: Victoria, Queensland,
+  Western Australia, Portugal, Greece, Chile, once their public feeds are verified.
 - **"Live" means hours, not seconds.** Satellites pass a few times a day and data
   arrive about 3 h later; real-time video exists only where a public camera is near.
 - **The index weights are judgement**, not calibrated against outcomes. Fine for

@@ -164,6 +164,7 @@ test('the page reads only its own fire, weather, place and camera routes', () =>
   assert.deepEqual([...new Set(endpoints)].sort(), [
     '/api/cctv/frame',
     '/api/cctv/sources',
+    '/api/fire-alerts',
     '/api/fire-risk',
     '/api/fire-watch',
     '/api/fire-weather',

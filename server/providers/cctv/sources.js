@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  CCTV_MAX_SOURCES_CEILING,
   DEFAULT_AUSTIN_ROWS_URL,
   DEFAULT_AUSTIN_MAX_SOURCES,
   AUSTIN_DOWNTOWN,
@@ -387,8 +388,11 @@ export async function loadCaltransSourcesFromOpenData() {
   const maxRaw = Number(
     process.env.CCTV_CALTRANS_MAX_SOURCES || DEFAULT_CALTRANS_MAX_SOURCES,
   );
+  // An operator may load every district's cameras (about 3,400): a wildfire
+  // deployment needs the rural districts, not only the metros. The catalog-wide
+  // CCTV_MAX_SOURCES still bounds the total.
   const maxCount = Number.isFinite(maxRaw)
-    ? Math.max(8, Math.min(600, Math.floor(maxRaw)))
+    ? Math.max(8, Math.min(CCTV_MAX_SOURCES_CEILING, Math.floor(maxRaw)))
     : DEFAULT_CALTRANS_MAX_SOURCES;
   const prioritized = prioritizeSources(cameras, maxCount, CALTRANS_ANCHORS);
   console.log(

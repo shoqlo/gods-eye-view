@@ -46,7 +46,8 @@ export const WILDFIRE_PAGE_CSP = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  `img-src 'self' data: ${IMAGERY_ORIGINS.join(' ')}`,
+  // blob: is the orbit time-lapse, whose frames are fetched once and replayed.
+  `img-src 'self' data: blob: ${IMAGERY_ORIGINS.join(' ')}`,
   `connect-src 'self' ${IMAGERY_ORIGINS.join(' ')}`,
   "base-uri 'none'",
   "form-action 'self'",
@@ -170,6 +171,15 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   .star { color: var(--fire); margin-left: .25rem; }
   .meta, .why { display: block; color: var(--dim); font-size: .8125rem; }
   .why { color: #c2cfda; }
+  .official { display: block; color: #ffd166; font-size: .8125rem; }
+  .cams-near { display: block; color: var(--ok); font-size: .8125rem; }
+  .outlook { padding: .5rem .625rem; border-radius: .375rem; background: var(--card-2); border-left: 4px solid var(--dim); margin-bottom: .5rem; }
+  .outlook[data-outlook="intensify"], .outlook[data-outlook="flare"] { border-left-color: #ff5e3a; }
+  .outlook[data-outlook="ease"], .outlook[data-outlook="slowing"] { border-left-color: var(--ok); }
+  .outlook[data-outlook="hold"] { border-left-color: #d6c84f; }
+  .orbit { margin-bottom: .75rem; }
+  .orbit .sat img { object-fit: contain; background: #000; }
+  .outlook-headline { font-weight: 650; color: var(--ink) !important; font-size: .9rem !important; }
   .live { display: block; color: var(--fire); font-size: .8125rem; font-weight: 600; }
   .chart { flex: 0 0 6.5rem; align-self: center; }
   .spark { width: 100%; height: 1.5rem; display: block; }
@@ -253,6 +263,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
     <div class="goal-grid" role="group" aria-labelledby="goals-title">
       <button type="button" class="goal" data-goal="world" aria-pressed="true"><span class="goal-title">Live fires worldwide</span><span class="goal-hint">Every fire satellites saw in 48 h, most active first</span><span class="goal-count" data-count="world"></span></button>
       <button type="button" class="goal" data-goal="growing" aria-pressed="false"><span class="goal-title">Growing now</span><span class="goal-hint">New today, or burning harder than yesterday</span><span class="goal-count" data-count="growing"></span></button>
+      <button type="button" class="goal" data-goal="cameras" aria-pressed="false"><span class="goal-title">Watch live</span><span class="goal-hint">Burning areas with a public camera within 60 km</span><span class="goal-count" data-count="cameras"></span></button>
       <button type="button" class="goal" data-goal="near" aria-pressed="false"><span class="goal-title">Near a place</span><span class="goal-hint">A town, an address or coordinates, with its fire weather</span><span class="goal-count" data-count="near"></span></button>
       <button type="button" class="goal" data-goal="attention" aria-pressed="false"><span class="goal-title">US incidents by risk</span><span class="goal-hint">Official US fires, ranked by how much attention they need</span><span class="goal-count" data-count="attention"></span></button>
       <button type="button" class="goal" data-goal="assets" aria-pressed="false"><span class="goal-title">Near infrastructure</span><span class="goal-hint">US fires with a datacenter or dam within 25 km, or downwind</span><span class="goal-count" data-count="assets"></span></button>
@@ -343,6 +354,12 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
       </table>
       <p>The small chart on each area is its fire power over the last 48 hours in 3-hour steps, newest on the right. Gaps are normal: they are the hours between satellite passes.</p>
       <p>Be careful: satellite heat is not proof of a wildfire. Crop and land-clearing burns, gas flares and industry also show, especially in Africa and South Asia. Use <em>View from space</em> and the cameras to judge.</p>
+    </div></details>
+
+    <details><summary>Outlook, official alerts and cameras</summary><div>
+      <p><strong>Outlook</strong> (when you open a fire area) combines two signals: how the fire changed over the last day, and whether the fire weather where it burns (heat, dryness, wind, recent rain) gets worse or better over the next day, as a percentage. Growing with rising fire weather reads <em>Likely to intensify</em>; quiet with rising fire weather reads <em>Quiet, but could reignite</em>. It is a rule of thumb, not a spread forecast.</p>
+      <p><strong>Official</strong> lines show what the responsible fire service publishes for an incident within 25 km of the satellite fire: its warning level, status and size, with a link. Today this covers the US (national perimeters) and New South Wales (Rural Fire Service); more agencies are added as feeds are verified.</p>
+      <p><strong>Watch live</strong> lists burning areas with a public camera within 60 km. Cameras come from wildfire networks (ALERTCalifornia) and road and public webcams in North America, Europe, Asia and Australia.</p>
     </div></details>
 
     <details><summary>Watching a fire develop</summary><div>

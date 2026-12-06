@@ -60,7 +60,7 @@ repository; this folder adds the public, authenticated edge around them.
 The server fetches these on behalf of users, so a firewalled host must allow them:
 `firms.modaps.eosdis.nasa.gov` (worldwide fires), `services3.arcgis.com` (US perimeters),
 `noaa-gfs-bdp-pds.s3.amazonaws.com` (wind), `api.open-meteo.com` (fire weather),
-`nominatim.openstreetmap.org` (place search), and the camera operators' hosts (for example
+`nominatim.openstreetmap.org` (place search), `www.rfs.nsw.gov.au` (NSW official alerts), and the camera operators' hosts (for example
 `data.livetraffic.com` and `webcams.transport.nsw.gov.au` for New South Wales,
 `cwwp2.dot.ca.gov` for California). Readers' browsers load satellite frames from
 `gibs.earthdata.nasa.gov` and wildfire cameras from `cameras.alertcalifornia.org` directly.
@@ -151,7 +151,7 @@ The wildfire panel needs one key; everything else is optional.
 | Key | Where | Needed for |
 | --- | --- | --- |
 | `FIRMS_MAP_KEY` | root `.env` | Optional. Worldwide live fires work without it, from NASA's public world files. A free key (<https://firms.modaps.eosdis.nasa.gov/api/map_key/>) switches to the FIRMS area API. |
-| `CCTV_CALTRANS_MAX_SOURCES`, `CCTV_NSW_MAX_SOURCES`, … | root `.env` | Optional. How many cameras each network contributes (defaults 250–300). The finder looks for the nearest camera to each fire, so a hosted wildfire instance can raise these (Caltrans has ~1,900) at the cost of a heavier globe. |
+| `CCTV_CALTRANS_DISTRICTS`, `CCTV_*_MAX_SOURCES`, `CCTV_MAX_SOURCES` | `compose.hosted.yaml` (override in `.env`) | The hosted stack sets a wildfire camera profile: all 12 Caltrans districts and raised per-network caps, about 5,000 cameras in total, so "Watch live" finds cameras near rural fires, not only city centres. Lower them if the globe feels heavy. |
 | `GOOGLE_MAPS_API_KEY` | root `.env` | Google photorealistic 3D and place search. **Client-exposed by design** — restrict it by HTTP referrer in Google Cloud. |
 | `CESIUM_ION_TOKEN` | root `.env` | Cesium world imagery and terrain. Also client-exposed; restrict it. |
 | `GOOGLE_MAPS_SERVER_API_KEY` | root `.env` | Optional separate server-side Google key (Places, Street View static). Never reaches the browser. |

@@ -37,6 +37,16 @@ services:
       # instance that is nobody at the other end of the internet, so no peer is
       # trusted and keys are set in .env on the server instead.
       GEV_KEY_SETUP_TRUSTED_PEERS: none
+      # Wildfire camera profile: load the camera networks in fire country in
+      # full, not just their city centres, so "Watch live" finds a camera near
+      # more fires. Override any of these in .env.
+      CCTV_CALTRANS_DISTRICTS: ${CCTV_CALTRANS_DISTRICTS:-1,2,3,4,5,6,7,8,9,10,11,12}
+      CCTV_CALTRANS_MAX_SOURCES: ${CCTV_CALTRANS_MAX_SOURCES:-2500}
+      CCTV_DRIVEBC_MAX_SOURCES: ${CCTV_DRIVEBC_MAX_SOURCES:-1200}
+      CCTV_WSDOT_MAX_SOURCES: ${CCTV_WSDOT_MAX_SOURCES:-1500}
+      CCTV_NSW_MAX_SOURCES: ${CCTV_NSW_MAX_SOURCES:-1000}
+      CCTV_TXDOT_MAX_SOURCES: ${CCTV_TXDOT_MAX_SOURCES:-1000}
+      CCTV_MAX_SOURCES: ${CCTV_MAX_SOURCES:-5000}
     volumes:
       # The app keeps keys and its on-disk cache beside the code, and its
       # Dockerfile serves the checkout directly, so the repository is the state.

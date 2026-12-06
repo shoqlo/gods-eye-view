@@ -8,6 +8,14 @@
  */
 
 import {
+  geoBounds,
+  geoFrameTimes,
+  geostationaryFor,
+  CAMERA_RADIUS_KM,
+  camerasNear,
+  fireOutlook,
+  officialNear,
+  officialText,
   ACRE_CHOICES,
   AREA_SORT_IDS,
   AREA_STATUSES,
@@ -56,6 +64,7 @@ import {
 const RISK_URL = '/api/fire-risk?limit=200&outline=1';
 const AREAS_URL = '/api/fire-watch';
 const CCTV_URL = '/api/cctv/sources';
+const ALERTS_URL = '/api/fire-alerts';
 const AREA_LIMIT = 400;
 const CAMERA_REFRESH_MS = 30_000;
 // Fire areas the person follows: kept in this browser, matched by id or place.
@@ -209,6 +218,9 @@ let currentAreas = { rows: [], needsPlace: false };
 let watchedAreas = readWatchedAreas();
 // Detections per area when this page was opened, to show live change.
 const openedWith = new Map();
+let allCameras = []; // every public camera the page knows, with a frame URL
+const cameraCounts = new Map(); // area id → cameras within reach
+let officialIncidents = []; // official agency incidents (/api/fire-alerts)
 const weather = { key: '', state: 'idle', card: null, message: '' };
 
 /* ------------------------------------------------------------ helpers */
@@ -735,6 +747,7 @@ function render() {
   current = findFires(zones, criteria, context);
   currentAreas = findAreas(areasPayload?.areas ?? [], criteria, {
     watchedAreas,
+    cameraCount,
   });
   showCriteria();
   showStates(zones);
@@ -887,6 +900,7 @@ function goalCountText(goal, zones, context) {
     if (areasPayload && local) {
       const counted = findAreas(areasPayload.areas, goalCriteria, {
         watchedAreas,
+        cameraCount,
       });
       if (counted.needsPlace) return 'choose a place';
       parts.push(
@@ -907,7 +921,10 @@ function goalCountText(goal, zones, context) {
 
 /** The filters the server applies across every area, not just one page. */
 function areaFilters() {
-  const params = new URLSearchParams({ limit: String(AREA_LIMIT) });
+  // "Watch live" filters by camera reach in the browser, so it asks for the
+  // most areas the server serves: small fires near cameras matter most there.
+  const limit = criteria.goal === 'cameras' ? 1000 : AREA_LIMIT;
+  const params = new URLSearchParams({ limit: String(limit) });
   const statuses = criteria.status
     ? [criteria.status]
     : criteria.goal === 'growing'
@@ -1005,17 +1022,21 @@ function renderAreas(shows) {
   const total = areasPayload.counts?.areas ?? areasPayload.areas.length;
   const matched = areasPayload.counts?.matched ?? 0;
   const returned = areasPayload.counts?.returned ?? 0;
-  el.areasSummary.textContent = currentAreas.needsPlace
-    ? ''
-    : describeAreasView(criteria, {
-        shown: currentAreas.rows.length,
-        // With a country, intensity or status filter, count against what
-        // matched across the world, not against every area.
-        total: matched && matched !== total ? matched : total,
-      });
-  const hint = currentAreas.rows.length
-    ? ''
-    : areaEmptyHint(criteria, { total });
+  const camerasPending = criteria.goal === 'cameras' && !allCameras.length;
+  el.areasSummary.textContent = camerasPending
+    ? 'Loading the public camera networks…'
+    : currentAreas.needsPlace
+      ? ''
+      : describeAreasView(criteria, {
+          shown: currentAreas.rows.length,
+          // With a country, intensity or status filter, count against what
+          // matched across the world, not against every area.
+          total: matched && matched !== total ? matched : total,
+        });
+  const hint =
+    currentAreas.rows.length || camerasPending
+      ? ''
+      : areaEmptyHint(criteria, { total });
   el.areasEmpty.textContent = hint;
   el.areasEmpty.hidden = !hint;
   // Keep open areas open across a redraw.
@@ -1089,6 +1110,20 @@ function areaRow(entry, open) {
   );
   const live = sinceOpened(area);
   if (live) main.appendChild(make('span', 'live', live));
+  const official = officialNear(area.centroid, officialIncidents);
+  if (official)
+    main.appendChild(
+      make('span', 'official', `Official: ${officialText(official.incident)}`),
+    );
+  const cams = allCameras.length ? cameraCount(area) : 0;
+  if (cams)
+    main.appendChild(
+      make(
+        'span',
+        'cams-near',
+        `${cams} public ${cams === 1 ? 'camera' : 'cameras'} within ${CAMERA_RADIUS_KM} km: watch it live`,
+      ),
+    );
   const chart = make('span', 'chart');
   chart.appendChild(sparkline(area.timeline));
   chart.title =
@@ -1196,6 +1231,26 @@ function fillAreaDetail(area, detail, star) {
       'Satellite heat, not a confirmed wildfire: crop burning, gas flares and industry also show. Cloud or smoke can hide a fire for a pass.',
     ),
   );
+  const official = officialNear(area.centroid, officialIncidents);
+  if (official) {
+    detail.appendChild(make('h3', '', 'What the fire service says'));
+    const line = make(
+      'p',
+      '',
+      `${official.incident.title} (${Math.round(official.km)} km from the satellite centre): ${officialText(official.incident)}${official.incident.updated ? `, updated ${official.incident.updated}` : ''}. `,
+    );
+    const link = make('a', '', 'Official incident information');
+    link.href = official.incident.link;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    line.appendChild(link);
+    detail.appendChild(line);
+  }
+  detail.appendChild(make('h3', '', 'Outlook for the next 24 hours'));
+  const outlook = make('div', 'outlook');
+  outlook.appendChild(make('p', 'note', 'Checking the fire weather here…'));
+  detail.appendChild(outlook);
+  drawOutlook(area, outlook);
   const camsNote = make(
     'p',
     'cam-note',
@@ -1204,6 +1259,63 @@ function fillAreaDetail(area, detail, star) {
   const cams = make('div', 'cams');
   detail.append(camsNote, cams);
   showCameras(area.centroid, cams, camsNote);
+}
+
+/** The fire's own trend plus the fire weather where it burns. */
+async function drawOutlook(area, host) {
+  let weather = null;
+  let busy = false;
+  try {
+    const response = await fetch(
+      `${WEATHER_URL}?latitude=${area.centroid.lat.toFixed(4)}&longitude=${area.centroid.lon.toFixed(4)}`,
+      { headers: { accept: 'application/json' } },
+    );
+    if (response.ok) weather = (await response.json())?.assessment ?? null;
+    else busy = response.status === 503 || response.status === 429;
+  } catch {
+    weather = null;
+  }
+  const outlook = fireOutlook(area, weather);
+  if (!weather && busy)
+    outlook.detail =
+      "The fire-weather service is busy or unreachable right now, so only the fire's own trend is known. Open the fire again in a minute.";
+  host.textContent = '';
+  host.dataset.outlook = outlook.outlook;
+  host.appendChild(make('p', 'outlook-headline', outlook.headline));
+  host.appendChild(make('p', '', outlook.detail));
+  if (weather) {
+    const card = describeFireWeather(weather);
+    if (card)
+      host.appendChild(
+        make(
+          'p',
+          '',
+          `Fire weather here: ${card.label}. ${card.lines.join(' ')} ${weatherTrendText(weather.trend)}`.trim(),
+        ),
+      );
+  }
+  host.appendChild(
+    make(
+      'p',
+      'note',
+      'A rule of thumb from two signals (how the fire changed over the last day and where the fire weather is heading), not a spread forecast.',
+    ),
+  );
+}
+
+/** Official incidents from every agency feed the server knows. */
+async function loadAlerts() {
+  try {
+    const response = await fetch(ALERTS_URL, {
+      headers: { accept: 'application/json' },
+    });
+    if (!response.ok) return;
+    const body = await response.json();
+    officialIncidents = Array.isArray(body?.incidents) ? body.incidents : [];
+    render();
+  } catch {
+    /* official alerts are context; the page works without them */
+  }
 }
 
 /** Watched areas with more detections than when the person last looked. */
@@ -1654,6 +1766,35 @@ function loadAppCameras() {
  * ALERTCalifornia's wildfire cameras and the app's camera catalog. Frames
  * refresh every 30 s while the view is on screen.
  */
+/** Every camera the page knows, from all networks, loaded once. */
+async function loadCameraCatalog() {
+  const [alert, app] = await Promise.all([loadCameras(), loadAppCameras()]);
+  const list = [];
+  for (const camera of alert ?? [])
+    list.push({
+      name: camera.name,
+      lat: camera.lat,
+      lon: camera.lon,
+      frame: (stamp) =>
+        `${IMAGERY.frames}${encodeURIComponent(camera.stream)}/latest-frame.jpg?t=${stamp}`,
+      credit: '© ALERTCalifornia, UC San Diego',
+      kind: `wildfire camera, ${frameAge(camera.lastFrame)}`,
+    });
+  for (const camera of app ?? []) list.push(camera);
+  if (list.length) {
+    allCameras = list;
+    cameraCounts.clear();
+  }
+  return alert || app ? list : null;
+}
+
+/** Cameras within reach of an area, counted once per area. */
+function cameraCount(area) {
+  if (!cameraCounts.has(area.id))
+    cameraCounts.set(area.id, camerasNear(area.centroid, allCameras).length);
+  return cameraCounts.get(area.id);
+}
+
 function showCameras(point, host, note) {
   host.textContent = '';
   if (!point || !finite(point.lat) || !finite(point.lon)) {
@@ -1661,29 +1802,13 @@ function showCameras(point, host, note) {
       'This fire has no published position, so nearby cameras cannot be found.';
     return;
   }
-  Promise.all([loadCameras(), loadAppCameras()]).then(([alert, app]) => {
-    const candidates = [];
-    for (const camera of alert ?? [])
-      candidates.push({
-        name: camera.name,
-        lat: camera.lat,
-        lon: camera.lon,
-        frame: (stamp) =>
-          `${IMAGERY.frames}${encodeURIComponent(camera.stream)}/latest-frame.jpg?t=${stamp}`,
-        credit: '© ALERTCalifornia, UC San Diego',
-        kind: `wildfire camera, ${frameAge(camera.lastFrame)}`,
-      });
-    for (const camera of app ?? []) candidates.push(camera);
-    const near = candidates
-      .map((camera) => ({ camera, km: distanceKmBetween(point, camera) }))
-      .filter((entry) => entry.km <= IMAGERY.radiusKm)
-      .sort((a, b) => a.km - b.km)
-      .slice(0, 4);
-    if (!alert && !app) {
+  loadCameraCatalog().then((catalog) => {
+    if (!catalog) {
       note.textContent =
         'Live cameras are unavailable right now: no camera list could be read.';
       return;
     }
+    const near = camerasNear(point, catalog, CAMERA_RADIUS_KM).slice(0, 4);
     if (!near.length) {
       note.textContent = `No public camera within ${IMAGERY.radiusKm} km of this fire. Cameras cover parts of California, Australia (New South Wales), North America and Europe; use View from space instead.`;
       return;
@@ -1721,9 +1846,140 @@ function showCameras(point, host, note) {
   });
 }
 
+const ORBIT = Object.freeze({ width: 640, frameMs: 650, minBytes: 8000 });
+
+/**
+ * "Watch from orbit": the last three hours of a geostationary satellite over
+ * the fire, one frame every 10 minutes, played as a loop. Frames GIBS has not
+ * published yet are skipped by size, like the polar view.
+ */
+function orbitView(zone, host) {
+  const satellite = geostationaryFor(zone.centroid);
+  const bounds = geoBounds(zone);
+  if (!satellite || !bounds) {
+    host.appendChild(
+      make(
+        'p',
+        'sat-note',
+        'No 10-minute satellite covers this spot (geostationary views exist for the Americas, Asia and Australia). The daily view below is the best available.',
+      ),
+    );
+    return;
+  }
+  const box = make('div', 'orbit');
+  const head = make('div', 'loc-head');
+  head.append(
+    make(
+      'span',
+      'loc-title',
+      `Watch from orbit: ${satellite.name}, every 10 minutes`,
+    ),
+    make('span', 'loc-sub', 'The last three hours, played as a loop.'),
+  );
+  box.appendChild(head);
+  const height = Math.round(
+    (ORBIT.width * (bounds.north - bounds.south)) /
+      ((bounds.east - bounds.west) *
+        Math.cos((zone.centroid.lat * Math.PI) / 180)),
+  );
+  const frame = make('div', 'sat');
+  frame.style.aspectRatio = `${ORBIT.width} / ${Math.max(200, Math.min(900, height))}`;
+  const img = document.createElement('img');
+  img.alt = `${satellite.name} view of ${zone.name}`;
+  frame.appendChild(img);
+  box.appendChild(frame);
+  const caption = make('p', 'sat-note', 'Loading frames…');
+  const controls = make('div', 'sat-controls');
+  const play = make('button', '', 'Pause');
+  play.type = 'button';
+  const layer = document.createElement('select');
+  layer.setAttribute('aria-label', 'What to watch');
+  fillSelect(layer, [
+    ['visible', 'Smoke and cloud (visible)'],
+    ['heat', 'Heat (infrared / fire temperature)'],
+  ]);
+  controls.append(play, layer);
+  box.append(caption, controls);
+  host.appendChild(box);
+
+  const size = `WIDTH=${ORBIT.width}&HEIGHT=${Math.max(200, Math.min(900, height))}`;
+  const url = (layerId, time) =>
+    `${IMAGERY.gibs}?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=${encodeURIComponent(layerId)}&SRS=EPSG:4326&BBOX=${[bounds.west, bounds.south, bounds.east, bounds.north].map((v) => v.toFixed(4)).join(',')}&${size}&FORMAT=image/jpeg&TIME=${encodeURIComponent(time)}`;
+  let frames = [];
+  let index = 0;
+  let playing = true;
+  let generation = 0;
+
+  async function load() {
+    generation += 1;
+    const mine = generation;
+    const layerId = layer.value === 'heat' ? satellite.heat : satellite.visible;
+    const times = geoFrameTimes(Date.now(), { count: 18 });
+    const sized = await Promise.all(
+      times.map(async (time) => {
+        try {
+          const response = await fetch(url(layerId, time), {
+            cache: 'force-cache',
+            // One slow frame must not hold the whole loop back.
+            signal: AbortSignal.timeout(20_000),
+          });
+          if (!response.ok) return null;
+          const blob = await response.blob();
+          return blob.size >= ORBIT.minBytes
+            ? { time, src: URL.createObjectURL(blob) }
+            : null;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    if (mine !== generation) return;
+    for (const old of frames) URL.revokeObjectURL(old.src);
+    frames = sized.filter(Boolean);
+    index = frames.length - 1;
+    show();
+  }
+
+  function show() {
+    if (!frames.length) {
+      caption.textContent = `${satellite.name} has no usable frame here in the last three hours (night in the visible view, or not yet published). Try the heat view.`;
+      img.removeAttribute('src');
+      return;
+    }
+    const current = frames[index];
+    img.src = current.src;
+    const minutes = Math.round(
+      (Date.now() - Date.parse(current.time)) / 60_000,
+    );
+    caption.textContent = `${current.time.slice(11, 16)} UTC, ${minutes} min ago · frame ${index + 1} of ${frames.length}. Smoke plumes and cloud move between frames; each pixel is 1–2 km. NASA GIBS.`;
+  }
+
+  const timer = setInterval(() => {
+    if (!box.isConnected) {
+      clearInterval(timer);
+      clearInterval(reload);
+      for (const old of frames) URL.revokeObjectURL(old.src);
+      return;
+    }
+    if (!playing || document.hidden || frames.length < 2) return;
+    index = (index + 1) % frames.length;
+    show();
+  }, ORBIT.frameMs);
+  const reload = setInterval(() => {
+    if (box.isConnected && !document.hidden) load();
+  }, 10 * 60_000);
+  play.addEventListener('click', () => {
+    playing = !playing;
+    play.textContent = playing ? 'Pause' : 'Play';
+  });
+  layer.addEventListener('change', load);
+  load();
+}
+
 function locationView(zone, host) {
   const bounds = paddedBounds(zone);
   const body = make('div', 'loc');
+  orbitView(zone, body);
   const head = make('div', 'loc-head');
   head.append(
     make('span', 'loc-title', 'Look at the ground'),
@@ -1970,6 +2226,8 @@ export function start() {
   render();
   refreshList();
   loadAreas();
+  loadAlerts();
+  loadCameraCatalog().then(() => render());
   if (criteria.goal === 'near' && criteria.place) loadWeather(criteria.place);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
@@ -1984,6 +2242,7 @@ export function start() {
     if (document.hidden) return;
     refreshList();
     loadAreas({ force: true });
+    loadAlerts();
   }, REFRESH_MS);
 }
 
