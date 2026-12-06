@@ -182,8 +182,21 @@ export function acquisitionMsUtc(acqDate, acqTime) {
  * @returns {Array<Object>} Filtered records (original objects, order preserved).
  */
 export function filterTrailing24h(records, nowMs) {
+  return filterTrailingMs(records, nowMs, WINDOW_MS);
+}
+
+/**
+ * The same window filter for any span: records acquired within
+ * `[nowMs − windowMs, nowMs + 2 h]`. The fire-area trend compares the last
+ * 24 h with the 24 h before, so it keeps 48 h.
+ * @param {Array<{acqDate: string, acqTime: string|number}>} records
+ * @param {number} nowMs
+ * @param {number} windowMs
+ * @returns {Array<Object>}
+ */
+export function filterTrailingMs(records, nowMs, windowMs) {
   if (!Array.isArray(records) || !Number.isFinite(nowMs)) return [];
-  const oldest = nowMs - WINDOW_MS;
+  const oldest = nowMs - windowMs;
   const newest = nowMs + FORWARD_SLACK_MS;
   const memo = new Map();
   return records.filter((record) => {

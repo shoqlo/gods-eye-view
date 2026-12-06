@@ -3,7 +3,11 @@ import https from 'node:https';
 import { promises as fsp } from 'node:fs';
 import { Readable } from 'node:stream';
 
-import { filterTrailing24h, parseFirmsCsv } from '../../src/data/firmsCsv.js';
+import {
+  filterTrailing24h,
+  filterTrailingMs,
+  parseFirmsCsv,
+} from '../../src/data/firmsCsv.js';
 import { readResponseTextCapped } from './common/http.js';
 
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
@@ -127,6 +131,40 @@ export async function fetchFirms(
   }
 }
 
+/** Detections are kept for 48 h: the fire-area trend compares two days. */
+const KEEP_MS = 48 * 3_600_000;
+
+/**
+ * NASA's public, keyless world files: the same columns as the area API, for
+ * the last 48 h, refreshed by FIRMS as new passes arrive. Used when no
+ * FIRMS_MAP_KEY is set, so live fires work for everyone out of the box.
+ */
+export const PUBLIC_FIRMS_FILES = Object.freeze({
+  VIIRS_NOAA20_NRT: 'noaa-20-viirs-c2/csv/J1_VIIRS_C2_Global_48h.csv',
+  VIIRS_NOAA21_NRT: 'noaa-21-viirs-c2/csv/J2_VIIRS_C2_Global_48h.csv',
+  VIIRS_SNPP_NRT: 'suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2_Global_48h.csv',
+  MODIS_NRT: 'modis-c6.1/csv/MODIS_C6_1_Global_48h.csv',
+});
+
+/** The upstream URL for one source: the keyed area API, or the public file. */
+export function firmsSourceUrl(key, source) {
+  return key
+    ? `https://firms.modaps.eosdis.nasa.gov/api/area/csv/${encodeURIComponent(key)}/${source}/world/2`
+    : `https://firms.modaps.eosdis.nasa.gov/data/active_fire/${PUBLIC_FIRMS_FILES[source]}`;
+}
+
+/** The running proxy's detections, for other providers in this process. */
+let activeEntryReader = null;
+
+/**
+ * The latest 48 h of detections the FIRMS proxy holds, refreshing them when
+ * stale, or null when the proxy is not installed or has nothing yet.
+ * @returns {Promise<?{at: number, stale: boolean, mode: string, sources: Array<object>, fires: Array<object>}>}
+ */
+export function readFirmsDetections() {
+  return activeEntryReader ? activeEntryReader() : Promise.resolve(null);
+}
+
 /**
  * NASA FIRMS live active-fire proxy with a memory + disk cache.
  * Upstream: https://firms.modaps.eosdis.nasa.gov/api/area/csv/{KEY}/{SOURCE}/world/2
@@ -145,8 +183,9 @@ export async function fetchFirms(
  *   GET /api/firms        → {fetchedAt, stale, ttlMs, sources, count, fires}
  *   GET /api/firms/status → {hasKey, lastFetch, count, stale, ttlMs, transactions}
  *
- * Keyless (no FIRMS_MAP_KEY): /api/firms → 503 {error:'no_key'}; status →
- * {hasKey:false}. Upstream is never touched without a key.
+ * Keyless (no FIRMS_MAP_KEY): the same sources come from NASA's public world
+ * files (PUBLIC_FIRMS_FILES) instead of the area API, so the layer works
+ * without a key. Set FIRMS_KEYLESS=0 to restore the old 503 {error:'no_key'}.
  *
  * @returns {import('vite').Plugin}
  */
@@ -179,6 +218,43 @@ export function firmsProxy() {
   let statusInflight = null;
 
   const mapKey = () => String(process.env.FIRMS_MAP_KEY || '').trim();
+  const keylessAllowed = () => String(process.env.FIRMS_KEYLESS ?? '') !== '0';
+
+  /**
+   * Fresh detections, refreshing single-flight when stale; on failure the
+   * last entry marked stale, or null with nothing cached.
+   */
+  async function currentEntry() {
+    await readDiskOnce();
+    const key = mapKey();
+    if (!key && !keylessAllowed()) return null;
+    const entry = mem;
+    if (entry && Date.now() - entry.at < TTL_MS)
+      return { ...entry, stale: false };
+    // Capture the promise locally BEFORE awaiting: the .finally() nulls
+    // `inflight` the moment it settles.
+    if (!inflight) {
+      inflight = refreshUpstream(key)
+        .then(async (fresh) => {
+          mem = fresh;
+          await writeDisk(fresh);
+          return fresh;
+        })
+        .catch((err) => {
+          console.warn(
+            `[firms-proxy] refresh failed (${err?.message || err}) — serving cache if any`,
+          );
+          return null;
+        })
+        .finally(() => {
+          inflight = null;
+        });
+    }
+    const fresh = await inflight;
+    if (fresh) return { ...fresh, stale: false };
+    return entry ? { ...entry, stale: true } : null;
+  }
+  activeEntryReader = currentEntry;
 
   async function readDiskOnce() {
     if (diskChecked) return;
@@ -212,8 +288,8 @@ export function firmsProxy() {
    * it embeds the MAP_KEY.
    */
   async function fetchSource(key, source) {
-    const url = `https://firms.modaps.eosdis.nasa.gov/api/area/csv/${encodeURIComponent(key)}/${source}/world/2`;
-    const signal = AbortSignal.timeout(60_000);
+    const url = firmsSourceUrl(key, source);
+    const signal = AbortSignal.timeout(90_000);
     const res = await fetchFirms(url, { signal });
     if (!res.ok) {
       // Release the connection now rather than when the deadline fires.
@@ -239,7 +315,11 @@ export function firmsProxy() {
     const fires = [];
     for (const source of SOURCES) {
       try {
-        const records = filterTrailing24h(await fetchSource(key, source), now);
+        const records = filterTrailingMs(
+          await fetchSource(key, source),
+          now,
+          KEEP_MS,
+        );
         // NOT fires.push(...records): spread passes each record as an argument,
         // and a world/2 VIIRS pull exceeds V8's argument limit (~125k) at
         // ~131k records — RangeError, and the whole source is silently dropped.
@@ -254,7 +334,7 @@ export function firmsProxy() {
       }
     }
     if (!sources.some((s) => s.ok)) throw new Error('all FIRMS sources failed');
-    return { at: now, sources, fires };
+    return { at: now, mode: key ? 'keyed' : 'public', sources, fires };
   }
 
   /**
@@ -266,6 +346,7 @@ export function firmsProxy() {
     return {
       fetchedAt: entry.at,
       stale,
+      mode: entry.mode ?? 'keyed',
       ttlMs: TTL_MS,
       sources: entry.sources,
       count: fires.length,
@@ -334,9 +415,12 @@ export function firmsProxy() {
           if (!key) {
             sendJson(200, {
               hasKey: false,
-              lastFetch: null,
-              count: null,
-              stale: false,
+              keyless: keylessAllowed(),
+              lastFetch: mem ? mem.at : null,
+              count: mem
+                ? filterTrailing24h(mem.fires, Date.now()).length
+                : null,
+              stale: mem ? Date.now() - mem.at >= TTL_MS : false,
               ttlMs: TTL_MS,
               transactions: null,
             });
@@ -354,42 +438,14 @@ export function firmsProxy() {
           return;
         }
 
-        if (!key) {
+        if (!key && !keylessAllowed()) {
           sendJson(503, { error: 'no_key' });
           return;
         }
 
-        const entry = mem;
-        if (entry && Date.now() - entry.at < TTL_MS) {
-          sendJson(200, buildPayload(entry, false));
-          return;
-        }
-        // Stale or missing → refresh, single-flight (concurrent requests
-        // share one upstream pass). Capture the promise locally BEFORE
-        // awaiting: the .finally() nulls `inflight` the moment it settles.
-        if (!inflight) {
-          inflight = refreshUpstream(key)
-            .then(async (fresh) => {
-              mem = fresh;
-              await writeDisk(fresh);
-              return fresh;
-            })
-            .catch((err) => {
-              console.warn(
-                `[firms-proxy] refresh failed (${err?.message || err}) — serving cache if any`,
-              );
-              return null;
-            })
-            .finally(() => {
-              inflight = null;
-            });
-        }
-        const pending = inflight;
-        const fresh = await pending;
-        if (fresh) {
-          sendJson(200, buildPayload(fresh, false));
-        } else if (entry) {
-          sendJson(200, buildPayload(entry, true)); // upstream down — stale beats empty
+        const current = await currentEntry();
+        if (current) {
+          sendJson(200, buildPayload(current, current.stale));
         } else {
           sendJson(502, {
             error: 'firms fetch failed and no cache available',

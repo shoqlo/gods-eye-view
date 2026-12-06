@@ -12,6 +12,7 @@ import {
   describeFetchError,
   fetchFirms,
   fetchIpv4,
+  firmsSourceUrl,
   isAddressSelectionFailure,
 } from '../../server/providers/firms.js';
 
@@ -29,8 +30,10 @@ const recent = { acqDate: '2026-09-11', acqTime: '1100' };
 // Inject only its upstream, clock and filter dependencies; keep its aggregation
 // and source-status code intact, including failures while consuming records.
 function createRefresh(fetchSource, filter = filterTrailing24h) {
-  return new Function('SOURCES', 'fetchSource', 'filterTrailing24h', 'describeFetchError', 'Date', 'console',
-    `return (${refreshSource});`)(SOURCES, fetchSource, filter, describeFetchError, { now: () => NOW }, { warn() {} });
+  // Production keeps 48 h (KEEP_MS); the injected filter decides the window here.
+  return new Function('SOURCES', 'fetchSource', 'filterTrailingMs', 'KEEP_MS', 'describeFetchError', 'Date', 'console',
+    `return (${refreshSource});`)(SOURCES, fetchSource, (records, now) => filter(records, now), 48 * 3_600_000,
+    describeFetchError, { now: () => NOW }, { warn() {} });
 }
 
 test('FIRMS retains large sources in order and filters expired rows', async () => {
@@ -293,17 +296,27 @@ test('every FIRMS upstream request goes through the IPv4 fallback', async () => 
   const calls = [];
   const response = new Response('latitude,longitude\n');
   const fetchSource = new Function('fetchFirms', 'readResponseTextCapped', 'parseFirmsCsv',
-    'FIRMS_MAX_RESPONSE_BYTES', 'AbortSignal', 'fetch', `return (${fetchSourceText});`)(
+    'FIRMS_MAX_RESPONSE_BYTES', 'AbortSignal', 'fetch', 'firmsSourceUrl', `return (${fetchSourceText});`)(
     async (url, options) => { calls.push(['fetchFirms', url, options.signal]); return response; },
     async (res, cap, signal) => { calls.push(['read', res, signal]); return 'csv'; },
     () => [],
     1024,
     AbortSignal,
     () => assert.fail('fetchSource must call fetchFirms, not fetch'),
+    firmsSourceUrl,
   );
   assert.deepEqual(await fetchSource('SECRET', 'MODIS_NRT'), []);
   assert.equal(calls.length, 2);
   assert.equal(calls[0][0], 'fetchFirms');
   assert.ok(calls[0][2] instanceof AbortSignal);
   assert.deepEqual(calls[1], ['read', response, calls[0][2]], 'the body read shares the request deadline');
+});
+
+test('without a key, each source comes from NASA\'s public world file', () => {
+  for (const source of SOURCES) {
+    const url = new URL(firmsSourceUrl('', source));
+    assert.equal(url.host, 'firms.modaps.eosdis.nasa.gov');
+    assert.match(url.pathname, /^\/data\/active_fire\/[a-z0-9.-]+\/csv\/[A-Z0-9_]+_Global_48h\.csv$/);
+  }
+  assert.match(firmsSourceUrl('K', 'MODIS_NRT'), /\/api\/area\/csv\/K\/MODIS_NRT\/world\/2$/);
 });
