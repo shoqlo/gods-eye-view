@@ -144,6 +144,13 @@ Rehearsed on 24 December 2026 with this script, the real containers and live dat
   everything, plus swap: 100 people at once (no errors, the slowest answer 8 seconds,
   800 MB of memory), and an update that built everything anew while somebody was
   using the site (1,675 requests, none failed, the longest 5 seconds).
+- **The smallest server**, imitated with one processor and 600 MB of memory for
+  everything but Ubuntu and Docker themselves (1 GB in all), plus swap: setup in 4
+  minutes 20 seconds, 50 people at once (no errors, the slowest answer 1.2 seconds),
+  and an update in 4 minutes 51 seconds while somebody was using the site (1,675
+  requests, none failed, the longest 4.7 seconds). A cheap provider's processor and
+  disk may be slower.
+- **An ARM processor**, imitated: it built, started and passed its own check.
 - **Trouble:** a crash (back in 5 seconds, no errors), an update to a version that
   cannot start (nobody noticed), a rollback, a restart of the machine's Docker, NASA
   not answering, and lost logins and tables put back from a backup.
@@ -151,6 +158,6 @@ Rehearsed on 24 December 2026 with this script, the real containers and live dat
 When an update also brings a new version of the web front (Caddy), people are refused
 for about half a second.
 
-**Not tried:** a certificate from the public authority, a rented server, an ARM
-processor, and running for weeks. That is what `check`, and your own first days with it
-before inviting many people, are for.
+**Not tried:** a certificate from the public authority, a rented server, a month with
+many more fires than December, and running for weeks. That is what `check`, and your own
+first days with it before inviting many people, are for.
