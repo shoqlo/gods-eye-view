@@ -872,6 +872,8 @@ export const CSV_COLUMNS = Object.freeze([
   'contained_pct',
   'discovered_utc',
   'perimeter_age_h',
+  'active',
+  'satellite_detections_48h',
   'distance_km',
   'assets_within_25km',
   'assets_downwind',
@@ -914,7 +916,10 @@ function round(value, digits) {
  * The rows on screen as CSV, in screen order, with the index version and the
  * time the index was generated on every row so a saved file explains itself.
  */
-export function toCsv(rows, { generatedAt, riskVersion } = {}) {
+export function toCsv(
+  rows,
+  { generatedAt, riskVersion, heatKnown = true } = {},
+) {
   const lines = [CSV_COLUMNS.join(',')];
   rows.forEach((row, index) => {
     const zone = row.zone;
@@ -930,6 +935,9 @@ export function toCsv(rows, { generatedAt, riskVersion } = {}) {
       round(zone.containedPct, 0),
       isoOrEmpty(zone.discoveredAt),
       round(zone.ageHours, 1),
+      typeof zone.active === 'boolean' ? (zone.active ? 'yes' : 'no') : '',
+      // Satellites that could not be asked are not satellites that saw nothing.
+      heatKnown ? (zone.heat?.detections ?? 0) : null,
       round(row.distanceKm, 1),
       finite(detail.withinRadius) ? detail.withinRadius : null,
       finite(detail.downwind) ? detail.downwind : null,
@@ -1484,6 +1492,12 @@ export function officialText(incident) {
  * Sub-satellite longitudes: GOES-East 75.2° W, GOES-West 137.2° W, Himawari
  * 140.7° E. Europe, Africa and western Asia have no GIBS geostationary layer.
  */
+const GOES_NOTES = Object.freeze({
+  visible:
+    'By day smoke is a grey-brown haze drifting from its source. At night cloud is blue, and the orange glow is city light, not fire.',
+  heat: 'Fire glows red, then yellow and white the hotter it is. At night cool ground is black.',
+});
+
 export const GEOSTATIONARY = Object.freeze([
   Object.freeze({
     id: 'goes-east',
@@ -1491,6 +1505,7 @@ export const GEOSTATIONARY = Object.freeze([
     lon: -75.2,
     visible: 'GOES-East_ABI_GeoColor',
     heat: 'GOES-East_ABI_FireTemp',
+    notes: GOES_NOTES,
   }),
   Object.freeze({
     id: 'goes-west',
@@ -1498,6 +1513,7 @@ export const GEOSTATIONARY = Object.freeze([
     lon: -137.2,
     visible: 'GOES-West_ABI_GeoColor',
     heat: 'GOES-West_ABI_FireTemp',
+    notes: GOES_NOTES,
   }),
   Object.freeze({
     id: 'himawari',
@@ -1505,6 +1521,14 @@ export const GEOSTATIONARY = Object.freeze([
     lon: 140.7,
     visible: 'Himawari_AHI_Band3_Red_Visible_1km',
     heat: 'Himawari_AHI_Band13_Clean_Infrared',
+    notes: Object.freeze({
+      visible:
+        'Smoke is a soft grey haze drifting from its source; cloud is white.',
+      heat: 'Warm ground is dark and cold cloud is white. Only a very large fire stands out, as a black spot.',
+    }),
+    // Its visible picture is black at night, and dim over dark land by day.
+    dayOnly: true,
+    brightness: 1.8,
   }),
 ]);
 
@@ -1546,8 +1570,24 @@ export function geoFrameTimes(
   return times;
 }
 
-/** A box around a fire wide enough for 1–2 km geostationary pixels. */
-export function geoBounds(area, minSpanDeg = 1.2) {
+/**
+ * Whether a frame from orbit shows anything, judged by its size. One without
+ * data is a single flat colour: some 340 bytes, and 0.0057 more for every
+ * pixel, the way GIBS writes it. The faintest real infrared frame we met took
+ * 28% more than that. In visible light the line is higher, so that the black
+ * pictures after sunset are left out too.
+ */
+const FRAME_BYTES_PER_PIXEL = Object.freeze({ heat: 0.0062, visible: 0.0105 });
+
+export function frameHasPicture(bytes, pixels, view) {
+  return bytes >= 600 + pixels * FRAME_BYTES_PER_PIXEL[view];
+}
+
+/**
+ * A box around a fire, wide enough (some 270 km) to know the coast or a lake
+ * by, and to see smoke drift, in pixels of 1–2 km.
+ */
+export function geoBounds(area, minSpanDeg = 2.4) {
   const box = area?.bounds;
   const centre = area?.centroid;
   if (!validPoint(centre)) return null;

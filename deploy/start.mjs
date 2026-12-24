@@ -72,6 +72,8 @@ await writable(
   'The logins',
 );
 await writable(path.join(root, '.gev-cache'), 'The cache');
+if (process.env.WILDFIRE_ARCHIVE_DIR)
+  await writable(process.env.WILDFIRE_ARCHIVE_DIR, 'The daily fire tables');
 
 // Read as a module. Vite's own way of loading a config file writes a copy next
 // to node_modules, which is not writable here.

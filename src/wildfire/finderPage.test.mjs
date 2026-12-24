@@ -299,9 +299,16 @@ const routes = {
 const requests = [];
 let fireListDown = false;
 let signedOut = false;
+/** Himawari's frames at night: black in daylight colours, grey in infrared. */
+const FRAME_BYTES = {
+  Himawari_AHI_Band3_Red_Visible_1km: 2690,
+  Himawari_AHI_Band13_Clean_Infrared: 6200,
+};
 globalThis.fetch = async (input) => {
   const url = String(input);
   requests.push(url);
+  const frame = FRAME_BYTES[/LAYERS=(Himawari\w+)/.exec(url)?.[1]];
+  if (frame) return new Response(new Uint8Array(frame));
   const reply = (body, status = 200) =>
     new Response(JSON.stringify(body), {
       status,
@@ -617,10 +624,30 @@ test('"View from space" draws the detections on the satellite frame', async () =
     detail.querySelector('.loc > .sat img').getAttribute('src'),
     /^https:\/\/gibs\.earthdata\.nasa\.gov\//,
   );
+  const orbit = detail.querySelector('.orbit');
   assert.match(
-    detail.querySelector('.orbit').textContent,
+    orbit.textContent,
     /Watch from orbit: Himawari, every 10 minutes/,
   );
+  assert.equal(orbit.querySelectorAll('ellipse.ring').length, 1);
+  // It is night there, so the loop goes to the infrared view by itself.
+  await settle(
+    () => orbit.querySelector('.sat img').getAttribute('src'),
+    'the loop from orbit',
+  );
+  assert.equal(orbit.querySelector('select').value, 'heat');
+  assert.match(
+    orbit.textContent,
+    /frame 18 of 18\. It is dark there now, so this is the infrared view\. Warm ground is dark.*The ring marks the fire/,
+  );
+  // Asked for the daylight view anyway, it says why there is nothing.
+  orbit.querySelector('select').value = 'visible';
+  orbit.querySelector('select').dispatchEvent(new Event('change'));
+  await settle(
+    () => /has no daylight frame here/.test(orbit.textContent),
+    'the explanation',
+  );
+  assert.equal(orbit.querySelector('select').value, 'visible');
   assert.doesNotMatch(
     detail.textContent,
     /ALERTCalifornia/,
@@ -793,6 +820,39 @@ test('records nobody updates any more appear only when asked for', () => {
   $('clear').click();
   assert.equal(incidentRows().length, 3);
   assert.equal(box.checked, false);
+});
+
+test('an answer without wind, as after a restart, is asked for again soon, once', async () => {
+  const { conditions } = RISK;
+  const { setTimeout: wait } = globalThis;
+  const soon = [];
+  globalThis.setTimeout = (callback, ms, ...rest) =>
+    ms === 35_000 ? soon.push(callback) : wait(callback, ms, ...rest);
+  const asked = () =>
+    requests.filter((url) => url.startsWith('/api/fire-risk')).length;
+  try {
+    RISK.conditions = { ...conditions, wind: { status: 'unavailable' } };
+    fiveMinutes();
+    await settle(
+      () => /wind data unavailable/.test(text('status')),
+      'the answer without wind',
+    );
+    assert.equal(soon.length, 1);
+    // Still nothing: no more hurry until the next round.
+    const before = asked();
+    await soon[0]();
+    assert.equal(asked(), before + 1);
+    assert.equal(soon.length, 1);
+    fiveMinutes();
+    await settle(() => soon.length === 2, 'the next round');
+    RISK.conditions = conditions;
+    await soon[1]();
+    assert.doesNotMatch(text('status'), /wind data unavailable/);
+    assert.equal(soon.length, 2);
+  } finally {
+    globalThis.setTimeout = wait;
+    RISK.conditions = conditions;
+  }
 });
 
 test('incident names are shown as text, and opening one explains the score', () => {

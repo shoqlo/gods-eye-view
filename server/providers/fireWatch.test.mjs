@@ -82,6 +82,7 @@ function setup({
   cameras = CAMERAS,
   now = NOW,
   weather = weatherGrid(),
+  archive = undefined,
 } = {}) {
   const state = { entry, now, reads: 0, places: 0 };
   const plugin = fireWatchProxy({
@@ -104,6 +105,7 @@ function setup({
     },
     cameras,
     weather,
+    archive,
   });
   let handler;
   plugin.configureServer({ middlewares: { use: (_path, fn) => (handler = fn) } });
@@ -127,7 +129,7 @@ function setup({
       : null;
     return { status: res.status, headers: res.headers, body: res.body, json };
   };
-  return { state, call, refresh: plugin.api.refresh };
+  return { state, call, ...plugin.api };
 }
 
 const countries = ({ json }) => json.areas.map((area) => area.place.country);
@@ -371,6 +373,69 @@ test('unknown camera lists are "not known", never "none"', async () => {
   const { json } = await call('/');
   assert.equal(json.counts.withCameras, null);
   assert.equal(json.areas[0].cameras, null);
+});
+
+/** An archive in memory. */
+function shelf() {
+  const tables = new Map();
+  return {
+    tables,
+    days: async () => [...tables.keys()].sort(),
+    read: async (day) => tables.get(day) ?? null,
+    async keep(day, makeTable) {
+      if (tables.has(day)) return false;
+      tables.set(day, makeTable());
+      return true;
+    },
+  };
+}
+
+test('the first complete list of a day is kept, with every area in it', async () => {
+  const archive = shelf();
+  const { state, call, refresh, keepToday } = setup({ archive });
+  assert.equal(await keepToday(), false, 'nothing is built yet');
+  await refresh();
+  assert.equal(await keepToday(), true);
+  assert.equal(await keepToday(), false, 'once a day');
+
+  const list = await call('/archive');
+  assert.deepEqual(list.json.days, ['2026-12-20']);
+  const { status, headers, body } = await call('/archive?day=2026-12-20');
+  assert.equal(status, 200);
+  assert.match(headers['Content-Type'], /^text\/csv/);
+  assert.match(headers['Content-Disposition'], /"fire-areas-2026-12-20\.csv"/);
+  // The same table as the full list of that moment, quiet and permanent too.
+  const now = await call('/?format=csv&quiet=1&permanent=1');
+  assert.equal(body, now.body);
+  assert.match(body, /,permanent,/);
+  assert.match(body, /,quiet,/);
+  assert.equal((await call('/archive?day=2026-12-19')).status, 404);
+  assert.equal((await call('/archive?day=')).status, 404);
+
+  // The next day has its own.
+  state.now += DAY;
+  state.entry = { ...state.entry, at: 2, fires: detections({ to: DATA_END + DAY }) };
+  await refresh();
+  assert.equal(await keepToday(), true);
+  assert.deepEqual([...archive.tables.keys()], ['2026-12-20', '2026-12-21']);
+});
+
+test('a list that would mislead later is not kept', async () => {
+  const fires = detections();
+  const good = { at: 1, mode: 'public', stale: false, sources: [], fires };
+  const kept = async (options) => {
+    const { refresh, keepToday } = setup({ archive: shelf(), ...options });
+    await refresh();
+    return keepToday();
+  };
+  const silent = { ...weatherGrid(), version: null, about: { status: 'unavailable' } };
+  assert.equal(await kept({ entry: { ...good, stale: true } }), false, 'old detections');
+  const short = fires.filter(({ acqDate }) => acqDate >= '2026-12-18');
+  assert.ok(short.length && short.length < fires.length);
+  assert.equal(await kept({ entry: { ...good, fires: short } }), false, 'half a week');
+  // Weather that is late is waited for in the morning, not all day.
+  assert.equal(await kept({ weather: silent, now: NOW - 9 * HOUR }), false);
+  assert.equal(await kept({ weather: silent }), true);
 });
 
 test('unknown routes, writes and missing detections are refused cleanly', async () => {

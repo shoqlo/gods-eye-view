@@ -58,6 +58,8 @@ const day = (iso) =>
 const STYLE = `
   :root { color-scheme: dark; --bg: #0b1015; --ink: #e8eef4; --dim: #9aabba; --line: #223140; --card: #121a22; --field: #17212b; --accent: #5fb0ff; --fire: #ff8a3d; --ok: #6fcf97; }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   body { margin: 0; padding: 2rem 1rem 3rem; background: var(--bg); color: var(--ink); font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   main { max-width: 26rem; margin: 0 auto; }
   main.wide { max-width: 46rem; }
@@ -223,7 +225,7 @@ export const accountPage = ({
   </form>
   <section class="card">
     <h2>Key for scripts</h2>
-    <p class="dim">Read the fire list from Python, R or a scheduled download. The key reads what you can read, so keep it as private as a password.</p>
+    <p class="dim">Read the fire list from Python, R or a scheduled download (<a href="/wildfire/guide#data">examples</a>). The key reads what you can read, so keep it as private as a password.</p>
     ${
       newKey
         ? `<p class="right" role="status">Copy your key now. It is not shown again.</p>
@@ -249,7 +251,9 @@ ${link}
 
 Open it and choose a password. The link works once, for 7 days. Your login is ${name}.
 
-"How to use" on the page explains everything in a few minutes. It is a research tool, not a life-safety product.
+"How to use" on the page explains everything in a few minutes. "For researchers" says what every number means, how far to trust it, and how to download and cite the data.
+
+It is a research tool, not a life-safety product.
 `;
   return `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
@@ -266,7 +270,7 @@ export const peoplePage = ({ account, people, links = [], wrong, right }) =>
     <h2>${links.length === 1 ? 'One link to send' : `${links.length} links to send`}</h2>
     <p class="dim">Each works once, for 7 days, and is not shown again.</p>
     <div class="scroll"><table>
-      <tr><th scope="col">For</th><th scope="col">Link</th><th scope="col"></th></tr>
+      <tr><th scope="col">For</th><th scope="col">Link</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
       ${links
         .map(
           (entry) => `<tr>
@@ -291,7 +295,7 @@ export const peoplePage = ({ account, people, links = [], wrong, right }) =>
   <section class="card">
     <h2>${people.length} ${people.length === 1 ? 'person' : 'people'}</h2>
     <div class="scroll"><table>
-      <tr><th scope="col">Login</th><th scope="col">Last here</th><th scope="col"></th></tr>
+      <tr><th scope="col">Login</th><th scope="col">Last here</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
       ${people
         .map((entry) => {
           const state = entry.active

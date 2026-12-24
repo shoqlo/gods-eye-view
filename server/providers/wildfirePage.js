@@ -6,11 +6,12 @@
  * same view on the 3D globe, a shareable link and a CSV export. The globe at
  * `/` stays the power view; this page is where a person finds what to look at.
  *
- * Three documents are served from this route and nothing else:
+ * Four documents are served from this route and nothing else:
  *
  *   /wildfire           the page (markup and styles, below)
  *   /wildfire/app.js    the page script, `src/wildfire/finderPage.js`
  *   /wildfire/finder.js the pure find-and-filter logic, `src/wildfire/finder.js`
+ *   /wildfire/guide     what the numbers mean (`wildfireGuide.js`)
  *
  * The scripts are real files served as ES modules, so the page runs under a
  * strict Content-Security-Policy (no inline script) and its logic is unit
@@ -28,6 +29,8 @@
 
 import { readFileSync } from 'node:fs';
 import { contactLink, escapeHtml } from '../accounts/pages.js';
+import { fireArchive } from './fireArchive.js';
+import { GUIDE_CSP, guidePage } from './wildfireGuide.js';
 
 export { contactLink };
 
@@ -249,6 +252,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   .sat { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: .5rem; background: #05080b; aspect-ratio: 800 / 560; }
   .sat img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .sat svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .sat svg ellipse.ring { fill: none; stroke: #ffd166; stroke-width: 2; vector-effect: non-scaling-stroke; }
   .sat-note { margin: .375rem 0 .5rem; }
   .sat-controls { display: flex; flex-wrap: wrap; gap: .375rem; align-items: center; margin: 0 0 .5rem; }
   .sat-controls button, .sat-controls select { padding: .25rem .5rem; }
@@ -300,11 +304,13 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
     </div>
     <nav class="top-links" aria-label="Wildfire Watch">
       <a href="#help">How to use</a>
+      <a href="/wildfire/guide">For researchers</a>
       <a id="globe-home" href="/">3D map</a>
       <!-- contact -->
       <!-- account -->
     </nav>
   </header>
+  <main>
   <p id="signed-out" class="alert" role="alert" hidden>You are signed out. <a href="/login">Sign in again</a> to see new data.</p>
   <p class="status" id="status" role="status" aria-live="polite">Loading the live fire list&hellip;</p>
 
@@ -355,7 +361,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
       <label data-for="incidents" class="check"><input type="checkbox" id="old" />Also show old records<span id="old-count"></span></label>
       <label>Order<select id="sort"></select></label>
     </div>
-    <p class="note" data-for="areas">Fire power is the heat a satellite measures as it passes over, in megawatts (MW). Most areas are small burns under 5 MW; a serious wildfire is usually over 100 MW, and the strongest on Earth reach a few thousand.</p>
+    <p class="note" data-for="areas">Fire power is the heat a satellite measures as it passes over, in megawatts (MW). About half of all areas are small burns of a few megawatts. A large wildfire burning hard is usually well over 100 MW.</p>
     <p class="note" data-for="incidents">An incident is shown when it was reported in the last 7 days, or when satellites saw heat inside its perimeter in the last 48 hours. The official feed keeps others for months: those are the old records.</p>
     <p class="note" data-for="incidents">How missing data is treated: a size filter hides fires with no reported size. The containment filter keeps fires that have no containment report, which is about half of them.</p>
   </details>
@@ -415,8 +421,9 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
 
     <details><summary>Fire weather, official alerts and cameras</summary><div>
       <p><strong>Fire weather</strong> says how easily a fire could start and spread at a place in the next 24 hours, from humidity, temperature, wind and recent rain, and whether that is rising or falling against the last 24 hours, as a percentage. Every fire in the list has it, and <em>Near a place</em> gives it for anywhere on land. It comes from NOAA's worldwide forecast, with one value for each 28 km.</p>
-      <p><strong>How far to trust it.</strong> We compared it with 2,600 weather stations on eight dates in 2025. Its class was the same as the station's 61% of the time and at most one class off 96% of the time. When it said rising, the station's index went up 78% of the time. It underrates the worst local winds, in canyons and over ridges: where a station measured 50 or more, it said 12 points too little on average.</p>
-      <p>It is weather, not a forecast of any fire. We checked 26,700 fires over five days in December 2026: those with rising fire weather burned harder the next day 30% of the time, those with steady weather 33%. So use it to know the conditions, not to guess which fire will grow.</p>
+      <p><strong>How far to trust it.</strong> We compared it with 2,400 weather stations around the world on eight dates in 2025. Its class was the same as the station's 61% of the time and at most one class off 96% of the time. When it said Very high or Extreme, the station had High or above 8 times in 10.</p>
+      <p>Trust the direction more than the percentage. When it said rising, the station's index did go up 78% of the time, but by less: typically 36% where this page would show 64%. A single canyon or ridge can also be far windier than the 28 km around it. If there is a weather station near the fire, its readings are better.</p>
+      <p>It is weather, not a forecast of any fire. We followed the fires of five days in December 2026, 26,700 next-day comparisons: a fire burned harder the next day 30% of the time when its fire weather was rising, 33% when it was steady and 28% when it was falling. So use it to know the conditions, not to guess which fire will grow.</p>
       <p><strong>Official</strong> lines show what the responsible fire service publishes for a fire within 25 km: its warning level, type, status and size, with a link. Today this covers New South Wales (Rural Fire Service); US fires have their own list. Elsewhere, look for your local authority.</p>
       <p><strong>Watch live</strong> lists fires with a public camera in reach: 60 km for mountain lookouts (ALERTCalifornia), 25 km for road and public webcams. Cameras that point at the fire come first when their direction is known. A camera that is switched off says so. Most of the world has no public camera near its fires.</p>
     </div></details>
@@ -427,7 +434,8 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
     </div></details>
 
     <details><summary>What the score means (US incidents)</summary><div>
-      <p>Each burning fire gets a score from 0 to 100 for how much attention it warrants. It is built from four parts, each scored 0 to 100:</p>
+      <p>The list holds the incidents that are active: reported in the last 7 days, or with heat seen by satellites inside the perimeter in the last 48 hours. The official feed keeps others for months after the fire is out; tick <em>Also show old records</em> under <em>Refine the list</em> to see them.</p>
+      <p>Each gets a score from 0 to 100 for how much attention it warrants. It is built from four parts, each scored 0 to 100:</p>
       <table>
         <tr><th>Part</th><th>Weight</th><th>What it looks at</th></tr>
         <tr><td>Fire behaviour</td><td>35%</td><td>Reported behaviour, how much is still uncontained, and size</td></tr>
@@ -468,7 +476,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
     </div></details>
 
     <details><summary>Sharing, exporting and your watchlist</summary><div>
-      <p><strong>Copy link</strong> copies a link that opens the same choice, place and filters for anyone with a login. <em>Copy link to this fire</em>, inside a fire, does the same for one fire. <strong>Download CSV</strong> saves every fire that matches, not only those on screen, with the data time and method version on every row.</p>
+      <p><strong>Copy link</strong> copies a link that opens the same choice, place and filters for anyone with a login. <em>Copy link to this fire</em>, inside a fire, does the same for one fire. <strong>Download CSV</strong> saves every fire that matches, not only those on screen, with the data time and method version on every row. The <a href="/wildfire/guide">guide for researchers</a> explains every column, how far to trust it, how to download past days and how to cite the data.</p>
       <p>Your <strong>watchlist</strong> is kept in this browser. It does not follow your login to another computer, and nobody else can see it.</p>
     </div></details>
 
@@ -489,9 +497,10 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
 
     <details><summary>Your login and what is recorded</summary><div>
       <p>Your login is yours alone; please do not share it. Click your name at the top to change how you sign in, to sign out everywhere, or to create a key that lets a script download the data.</p>
-      <p>To keep the service secure, the server records when each login signs in and from which network address, and deletes those records after 30 days. It does not record what you look at. The names of places you search for stay on this server. Fire weather is worked out here from NOAA's public files; only when those cannot be read does the server ask Open-Meteo about the position, without your name. When you open a satellite view or a camera in California, your browser loads the picture directly from its publisher, who can see your network address. There is no advertising or tracking.</p>
+      <p>To keep the service secure, the server records when each login signs in and from which network address, and deletes those records after 30 days. It does not record what you look at. The names of places you search for on this page stay on this server. Fire weather is worked out here from NOAA's public files; only when those cannot be read does the server ask Open-Meteo about the position, without your name. When you open a satellite view or a camera in California, your browser loads the picture directly from its publisher, who can see your network address. The 3D map does so for all its map pictures, and its own search box asks Photon, a public OpenStreetMap search. There is no advertising or tracking.</p>
     </div></details>
   </section>
+  </main>
 
   <footer>
     <p>Wildfire Watch ranks where attention is warranted. It is not a fire-spread forecast and not a life-safety product. Follow official warnings and evacuation orders.</p>
@@ -513,6 +522,11 @@ const PAGE_HEADERS = Object.freeze({
   'Permissions-Policy': 'geolocation=(self), camera=(), microphone=()',
 });
 
+const GUIDE_HEADERS = Object.freeze({
+  ...PAGE_HEADERS,
+  'Content-Security-Policy': GUIDE_CSP,
+});
+
 const SCRIPT_HEADERS = Object.freeze({
   'Content-Type': 'text/javascript; charset=utf-8',
   'Cache-Control': 'no-cache',
@@ -523,10 +537,12 @@ const SCRIPT_HEADERS = Object.freeze({
 const accountLinks = ({ name, admin }) =>
   `${admin ? '<a href="/people">People</a>\n      ' : ''}<a href="/account">Your login (${escapeHtml(name)})</a>`;
 
-/** The page and its two scripts, on the dev and preview servers alike. */
+/** The page, its scripts and the guide, on the dev and preview servers alike. */
 export function wildfirePage({
   readScript = (url) => readFileSync(url, 'utf8'),
   contact = process.env.WILDFIRE_CONTACT,
+  origin = process.env.WILDFIRE_ORIGIN || undefined,
+  archive = fireArchive,
 } = {}) {
   const html = WILDFIRE_PAGE_HTML.replace(CONTACT_SLOT, () =>
     contactLink(contact),
@@ -537,9 +553,9 @@ export function wildfirePage({
     Object.entries(SCRIPTS).map(([path, url]) => [path, readScript(url)]),
   );
 
-  function handler(req, res) {
-    // `use('/wildfire')` also catches deeper paths; only the page and its two
-    // scripts are served, everything else is a 404.
+  async function handler(req, res) {
+    // `use('/wildfire')` also catches deeper paths; only the page, its two
+    // scripts and the guide are served, everything else is a 404.
     const path = (req.url || '/').split('?')[0];
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, {
@@ -553,6 +569,12 @@ export function wildfirePage({
     if (path === '/' || path === '') {
       res.writeHead(200, PAGE_HEADERS);
       res.end(head ? undefined : pageFor(req.account));
+      return;
+    }
+    if (path === '/guide') {
+      const guide = guidePage({ origin, contact, days: await archive.days() });
+      res.writeHead(200, GUIDE_HEADERS);
+      res.end(head ? undefined : guide);
       return;
     }
     if (Object.hasOwn(scripts, path)) {

@@ -190,6 +190,14 @@ test('what is hidden is not shown because its class sets a display', () => {
   );
 });
 
+test('a reader of headings and landmarks finds one title and one main part', () => {
+  assert.equal(WILDFIRE_PAGE_HTML.match(/<h1\b/g).length, 1);
+  assert.equal(WILDFIRE_PAGE_HTML.match(/<main\b/g).length, 1);
+  const [body] = /<main\b[\s\S]*<\/main>/.exec(WILDFIRE_PAGE_HTML);
+  for (const part of ['id="status"', 'id="lists"', 'id="help"'])
+    assert.ok(body.includes(part), part);
+});
+
 test('the page script parses', () => {
   for (const file of [APP_FILE, FINDER_FILE]) {
     const result = spawnSync(process.execPath, ['--check', file.pathname], {
@@ -284,7 +292,7 @@ test('the page states what it is not', () => {
   assert.match(APP_JS, /not an official fire-danger rating/);
 });
 
-test('the document links only to itself, its script and the globe', () => {
+test('the document links only to itself, its script, the guide and the globe', () => {
   const hrefs = [...WILDFIRE_PAGE_HTML.matchAll(/(?:href|src)="([^"]*)"/g)].map(
     (match) => match[1],
   );
@@ -297,6 +305,7 @@ test('the document links only to itself, its script and the globe', () => {
     '/',
     '/login',
     '/wildfire/app.js',
+    '/wildfire/guide',
   ]);
 });
 

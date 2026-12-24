@@ -39,6 +39,7 @@ import {
   encodeCriteria,
   findFires,
   fireAltitudeM,
+  frameHasPicture,
   geoBounds,
   geoFrameTimes,
   geostationaryFor,
@@ -83,6 +84,8 @@ const AREA_WATCH_KEY = 'gev.fire-watch.areas';
 const WEATHER_URL = '/api/fire-weather';
 const TOWNS_URL = '/api/towns';
 const REFRESH_MS = 5 * 60_000;
+// The server itself tries again after 30 seconds (server/providers/fireRisk.js).
+const INCOMPLETE_MS = 35_000;
 // Shared with the globe's Fire Watch panel (src/ui/fireWatch.js).
 const WATCH_KEY = 'gev.fire-watch.watched';
 
@@ -505,8 +508,10 @@ function update(next, { typing = false } = {}) {
 function bringListsIntoView() {
   const lists = $('lists');
   if (lists.getBoundingClientRect().top < window.innerHeight * 0.8) return;
-  const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  lists.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+  lists.scrollIntoView({
+    block: 'start',
+    behavior: calmMotion() ? 'auto' : 'smooth',
+  });
 }
 
 function wireControls() {
@@ -1573,7 +1578,7 @@ async function drawWeatherHere(point, host) {
     make(
       'p',
       'note',
-      `${weatherSource(body)} This is the weather, not a forecast of the fire: we checked 26,700 fires over five days, and rising fire weather was not followed by stronger fires.`,
+      `${weatherSource(body)} This is the weather, not a forecast of the fire: in 26,700 next-day comparisons, fires with rising fire weather burned harder no more often than others. Trust the direction more than the percentage, which runs high.`,
     ),
   );
 }
@@ -1862,6 +1867,7 @@ function downloadCsv() {
       toCsv(current.rows, {
         generatedAt: payload.generatedAt,
         riskVersion: payload.riskVersion,
+        heatKnown: payload.conditions?.heat?.status === 'ok',
       }),
       csvFileName(criteria, Date.now()),
     );
@@ -2055,7 +2061,40 @@ function cameraView(camera, host) {
   };
 }
 
-const ORBIT = Object.freeze({ width: 640, frameMs: 650, minBytes: 8000 });
+const ORBIT = Object.freeze({
+  width: 640,
+  frameMs: 650,
+  /** Fewer daylight frames than this (an hour) means it is dark there now. */
+  dayFrames: 6,
+});
+
+const calmMotion = () =>
+  Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+const svgPart = (name, attributes) => {
+  const part = document.createElementNS('http://www.w3.org/2000/svg', name);
+  for (const [key, value] of Object.entries(attributes))
+    part.setAttribute(key, String(value));
+  return part;
+};
+
+/** A ring around the fire on a frame of `width` by `height` over `bounds`. */
+function fireRing(zone, bounds, width, height) {
+  const box = zone.bounds;
+  const perLon = width / (bounds.east - bounds.west);
+  const perLat = height / (bounds.north - bounds.south);
+  const svg = svgPart('svg', { viewBox: `0 0 ${width} ${height}` });
+  svg.appendChild(
+    svgPart('ellipse', {
+      class: 'ring',
+      cx: ((zone.centroid.lon - bounds.west) * perLon).toFixed(1),
+      cy: ((bounds.north - zone.centroid.lat) * perLat).toFixed(1),
+      rx: Math.max(18, box ? (box.east - box.west) * perLon * 0.7 : 0),
+      ry: Math.max(18, box ? (box.north - box.south) * perLat * 0.7 : 0),
+    }),
+  );
+  return svg;
+}
 
 /**
  * "Watch from orbit": the last three hours of a geostationary satellite over
@@ -2086,43 +2125,52 @@ function orbitView(zone, host) {
     make('span', 'loc-sub', 'The last three hours, played as a loop.'),
   );
   box.appendChild(head);
-  const height = Math.round(
-    (ORBIT.width * (bounds.north - bounds.south)) /
-      ((bounds.east - bounds.west) *
-        Math.cos((zone.centroid.lat * Math.PI) / 180)),
+  const height = Math.max(
+    200,
+    Math.min(
+      900,
+      Math.round(
+        (ORBIT.width * (bounds.north - bounds.south)) /
+          ((bounds.east - bounds.west) *
+            Math.cos((zone.centroid.lat * Math.PI) / 180)),
+      ),
+    ),
   );
   const frame = make('div', 'sat');
-  frame.style.aspectRatio = `${ORBIT.width} / ${Math.max(200, Math.min(900, height))}`;
+  frame.style.aspectRatio = `${ORBIT.width} / ${height}`;
   const img = document.createElement('img');
   img.alt = `${satellite.name} view of ${zone.name}`;
-  frame.appendChild(img);
+  frame.append(img, fireRing(zone, bounds, ORBIT.width, height));
   box.appendChild(frame);
   const caption = make('p', 'sat-note', 'Loading frames…');
   const controls = make('div', 'sat-controls');
-  const play = make('button', '', 'Pause');
+  let playing = !calmMotion();
+  const play = make('button', '', playing ? 'Pause' : 'Play');
   play.type = 'button';
   const layer = document.createElement('select');
   layer.setAttribute('aria-label', 'What to watch');
   fillSelect(layer, [
     ['visible', 'Smoke and cloud (visible)'],
-    ['heat', 'Heat (infrared / fire temperature)'],
+    ['heat', 'Heat (infrared)'],
   ]);
   controls.append(play, layer);
   box.append(caption, controls);
   host.appendChild(box);
 
-  const size = `WIDTH=${ORBIT.width}&HEIGHT=${Math.max(200, Math.min(900, height))}`;
+  const size = `WIDTH=${ORBIT.width}&HEIGHT=${height}`;
   const url = (layerId, time) =>
     `${IMAGERY.gibs}?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=${encodeURIComponent(layerId)}&SRS=EPSG:4326&BBOX=${[bounds.west, bounds.south, bounds.east, bounds.north].map((v) => v.toFixed(4)).join(',')}&${size}&FORMAT=image/jpeg&TIME=${encodeURIComponent(time)}`;
   let frames = [];
   let index = 0;
-  let playing = true;
   let generation = 0;
+  let chosen = false; // whether the reader picked the view
+  let dark = false; // whether the page went to infrared because it is night
 
   async function load() {
     generation += 1;
     const mine = generation;
-    const layerId = layer.value === 'heat' ? satellite.heat : satellite.visible;
+    const view = layer.value;
+    const layerId = satellite[view];
     const times = geoFrameTimes(Date.now(), { count: 18 });
     const sized = await Promise.all(
       times.map(async (time) => {
@@ -2134,8 +2182,8 @@ function orbitView(zone, host) {
           });
           if (!response.ok) return null;
           const blob = await response.blob();
-          return blob.size >= ORBIT.minBytes
-            ? { time, src: URL.createObjectURL(blob) }
+          return frameHasPicture(blob.size, ORBIT.width * height, view)
+            ? { time, blob }
             : null;
         } catch {
           return null;
@@ -2143,15 +2191,37 @@ function orbitView(zone, host) {
       }),
     );
     if (mine !== generation) return;
+    const usable = sized.filter(Boolean);
+    if (
+      satellite.dayOnly &&
+      view === 'visible' &&
+      !chosen &&
+      usable.length < ORBIT.dayFrames
+    ) {
+      dark = true;
+      layer.value = 'heat';
+      load();
+      return;
+    }
     for (const old of frames) URL.revokeObjectURL(old.src);
-    frames = sized.filter(Boolean);
+    frames = usable.map(({ time, blob }) => ({
+      time,
+      src: URL.createObjectURL(blob),
+    }));
     index = frames.length - 1;
+    img.style.filter =
+      view === 'visible' && satellite.brightness
+        ? `brightness(${satellite.brightness})`
+        : '';
     show();
   }
 
   function show() {
     if (!frames.length) {
-      caption.textContent = `${satellite.name} has no usable frame here in the last three hours (night in the visible view, or not yet published). Try the heat view.`;
+      caption.textContent =
+        layer.value === 'heat'
+          ? `Nothing to show from the last three hours: no fire here is hot enough to glow in ${satellite.name}’s pixels of 2 km, or NASA has not published the frames yet.`
+          : `${satellite.name} has no daylight frame here from the last three hours. Try the heat view.`;
       img.removeAttribute('src');
       return;
     }
@@ -2160,7 +2230,7 @@ function orbitView(zone, host) {
     const minutes = Math.round(
       (Date.now() - Date.parse(current.time)) / 60_000,
     );
-    caption.textContent = `${current.time.slice(11, 16)} UTC, ${minutes} min ago · frame ${index + 1} of ${frames.length}. Smoke plumes and cloud move between frames; each pixel is 1–2 km. NASA GIBS.`;
+    caption.textContent = `${current.time.slice(11, 16)} UTC, ${minutes} min ago · frame ${index + 1} of ${frames.length}. ${dark ? 'It is dark there now, so this is the infrared view. ' : ''}${satellite.notes[layer.value]} The ring marks the fire; each pixel is 1–2 km. NASA GIBS.`;
   }
 
   const timer = setInterval(() => {
@@ -2181,7 +2251,11 @@ function orbitView(zone, host) {
     playing = !playing;
     play.textContent = playing ? 'Pause' : 'Play';
   });
-  layer.addEventListener('change', load);
+  layer.addEventListener('change', () => {
+    chosen = true;
+    dark = false;
+    load();
+  });
   load();
 }
 
@@ -2410,6 +2484,15 @@ async function refreshList() {
     if (!value || !Array.isArray(value.zones))
       throw new Error('malformed response');
     loadFailed = false;
+    // Just after a server start the wind and the satellites are still being
+    // read. Ask once more soon, then wait for the usual round.
+    const { wind, heat } = value.conditions ?? {};
+    const whole = ![wind, heat].some((part) => part?.status === 'unavailable');
+    if (whole || refreshList.asked) refreshList.asked = false;
+    else {
+      refreshList.asked = true;
+      setTimeout(refreshList, INCOMPLETE_MS);
+    }
     // Never pull the list out from under someone reading an open fire.
     if (payload && el.results.querySelector('details[open]')) {
       waiting = value;

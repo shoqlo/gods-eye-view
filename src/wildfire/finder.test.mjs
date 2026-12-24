@@ -20,6 +20,7 @@ import {
   rowsView,
   stateCode,
   stateOptions,
+  CSV_COLUMNS,
   toCsv,
   toggleWatch,
   withGoal,
@@ -356,6 +357,19 @@ test('the CSV is escaped, formula-safe and self-describing', () => {
   assert.ok(lines[0].startsWith('rank,name,state,county,band,score'));
   assert.ok(lines[1].startsWith('1,Park Fire,CA,Butte,critical,81,120000,12,'));
   assert.match(lines[1], /,extreme behaviour; wind aimed at 1 asset,39\.95,-121\.8,park,1\.0\.0,2026-08-14T18:00:00\.000Z$/);
+  // Whether it still burns, and whether satellites could be asked.
+  const at = (text, line, name) =>
+    text.split('\r\n')[line].split(',')[CSV_COLUMNS.indexOf(name)];
+  const [park, ...others] = result.rows;
+  const hot = { ...park, zone: { ...park.zone, active: true, heat: { detections: 7 } } };
+  const cold = { ...park, zone: { ...park.zone, active: false } };
+  const table = toCsv([hot, cold, ...others], { generatedAt: NOW });
+  assert.equal(at(table, 1, 'active'), 'yes');
+  assert.equal(at(table, 1, 'satellite_detections_48h'), '7');
+  assert.equal(at(table, 2, 'active'), 'no');
+  assert.equal(at(table, 2, 'satellite_detections_48h'), '0');
+  const unasked = toCsv([cold], { generatedAt: NOW, heatKnown: false });
+  assert.equal(at(unasked, 1, 'satellite_detections_48h'), '');
   // A name that would run as a formula is neutralised and quoted.
   assert.match(lines[4], /^4,"'=HYPERLINK\(""http:\/\/example\.test"",""click""\)",/);
   // Negative numbers are numbers, not text, and are left alone.

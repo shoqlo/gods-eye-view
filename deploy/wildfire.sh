@@ -8,7 +8,7 @@
 #   sudo ./deploy/wildfire.sh people           who has a login
 #   sudo ./deploy/wildfire.sh invite NAME...   links for new people (--admin: may invite)
 #   sudo ./deploy/wildfire.sh remove NAME...   end somebody's login
-#   sudo ./deploy/wildfire.sh backup           save the logins to deploy/backups
+#   sudo ./deploy/wildfire.sh backup           save the logins and the daily fire tables
 #   sudo ./deploy/wildfire.sh restore FILE     put them back
 #   sudo ./deploy/wildfire.sh status | logs | stop | start
 #
@@ -210,23 +210,27 @@ rollback() {
   say "Version $previous is running again."
 }
 
+# Not `grep -q`: it would leave early, and a long list would then count as a
+# failure (pipefail).
+holds_logins() { tar -tzf "$1" | grep '^accounts/people.json$' >/dev/null; }
+
 backup() {
   need_settings
   local file
-  file=$HERE/backups/logins-$(date -u +%Y-%m-%d-%H%M%S).tar.gz
+  file=$HERE/backups/wildfire-$(date -u +%Y-%m-%d-%H%M%S).tar.gz
   mkdir -p "$HERE/backups"
   chmod 700 "$HERE/backups"
-  (umask 077 && compose exec -T app tar -C /data -cz accounts >"$file")
-  tar -tzf "$file" | grep -q people.json || stop_with 'the backup has no logins in it.'
+  (umask 077 && compose exec -T app tar -C /data -cz accounts archive >"$file")
+  holds_logins "$file" || stop_with 'the backup has no logins in it.'
   say "Saved to $file. Keep a copy somewhere else."
 }
 
 restore() {
   need_settings
-  [ -f "${1:-}" ] || stop_with "name the file: sudo $0 restore deploy/backups/logins-....tar.gz"
-  tar -tzf "$1" | grep -q '^accounts/people.json$' || stop_with 'that file is not a backup of logins.'
+  [ -f "${1:-}" ] || stop_with "name the file: sudo $0 restore deploy/backups/wildfire-....tar.gz"
+  holds_logins "$1" || stop_with 'that file is not a backup of this site.'
   compose exec -T app tar -C /data -xz <"$1"
-  say 'The logins are back as they were then.'
+  say 'The logins are back as they were then, and so are the daily fire tables.'
 }
 
 command=${1:-}

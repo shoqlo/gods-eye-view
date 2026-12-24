@@ -16,6 +16,8 @@
  *                                       and permanent ones included
  *   GET /api/fire-watch?format=csv      the same query as a CSV file, complete
  *   GET /api/fire-watch/area?id=..      one area with its detections
+ *   GET /api/fire-watch/archive         the days there is a full table for
+ *       ?day=YYYY-MM-DD                 that table, as CSV (`fireArchive.js`)
  *
  * Built from the FIRMS proxy's detections and a week of history
  * (`fireHistory.js`). Areas are rebuilt only when new detections arrive, about
@@ -28,6 +30,7 @@ import path from 'node:path';
 import { promises as fsp } from 'node:fs';
 import { makeRateLimiter, clientKey } from './common/rate-limit.js';
 import { readFirmsDetections } from './firms.js';
+import { fireArchive } from './fireArchive.js';
 import { createFireHistory } from './fireHistory.js';
 import { placeAt } from './firePlaces.js';
 import {
@@ -65,10 +68,17 @@ const LIMITATIONS = Object.freeze([
   'Status describes the last day. It does not predict the next one. Not a life-safety product: follow official warnings.',
   'Fire weather comes from a global model with one value per 0.25° (28 km). It describes the air, not the fire: rising fire weather did not reliably come before a stronger fire.',
 ]);
+const ARCHIVE_NOTE =
+  'One table a day: the first list finished after midnight UTC, with every fire area in the world, quiet ones and permanent heat sources included. Add ?day=YYYY-MM-DD for the table.';
 const ATTRIBUTION =
   'NASA FIRMS (LANCE), VIIRS and MODIS active fire detections. Fire weather: NOAA GFS. Place names: Natural Earth.';
 
 const breathe = () => new Promise((resolve) => setImmediate(resolve));
+const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+const csvHeaders = (name) => ({
+  'Content-Type': 'text/csv; charset=utf-8',
+  'Content-Disposition': `attachment; filename="${name}.csv"`,
+});
 
 /** Parse and clamp the query; anything malformed falls back to a default. */
 export function parseFireWatchQuery(search) {
@@ -193,6 +203,7 @@ export function fireWatchProxy({
   lookupPlace = placeAt,
   cameras = fireCameras,
   weather = fireWeatherGrid,
+  archive = fireArchive,
   keepWarmMs = KEEP_WARM_MS,
 } = {}) {
   let built = null;
@@ -237,6 +248,40 @@ export function fireWatchProxy({
     }
   }
   const followWeather = () => weather.refresh().then(rateWeather);
+
+  /** Rows of `selectAreas` as a CSV file that says when and how it was made. */
+  function tableOf(rows, data) {
+    const table = areasToCsv(
+      rows.map(({ area, distanceKm: km }) => ({
+        area: { ...area, cameras: cameraCount(area) },
+        distanceKm: km,
+      })),
+      {
+        generatedAt: data.generatedAt,
+        dataTime: data.asOf,
+        version: AREA_VERSION,
+        weatherRun: weather.about.run,
+      },
+    );
+    // The byte-order mark makes spreadsheet programs read it as UTF-8.
+    return `\ufeff${table}`;
+  }
+
+  /** The first complete list of a new day (UTC) goes into the archive. */
+  async function keepToday() {
+    const data = built;
+    // Half a week of history, or yesterday's detections, would mislead.
+    if (!data?.seeded || data.source.stale) return false;
+    // Late weather is worth waiting for, until noon.
+    if (!weather.version && new Date(now()).getUTCHours() < 12) return false;
+    countCameras();
+    return archive.keep(isoDay(data.generatedAt), () =>
+      tableOf(
+        selectAreas(data.areas, parseFireWatchQuery('quiet=1&permanent=1')),
+        data,
+      ),
+    );
+  }
 
   /** Everything about an area but its drawing points and internal keys. */
   function listEntry({ area, distanceKm: km }) {
@@ -368,8 +413,17 @@ export function fireWatchProxy({
     if (req.method !== 'GET') return send(405, { error: 'method_not_allowed' });
     const url = new URL(req.url || '/', 'http://localhost');
     const route = url.pathname;
-    if (route !== '/' && route !== '' && route !== '/area')
+    if (!['', '/', '/area', '/archive'].includes(route))
       return send(404, { error: 'unknown_route' });
+    if (route === '/archive') {
+      const day = url.searchParams.get('day');
+      if (day === null)
+        return send(200, { days: await archive.days(), about: ARCHIVE_NOTE });
+      const table = await archive.read(day);
+      return table === null
+        ? send(404, { error: 'no_table_for_that_day' })
+        : send(200, table, csvHeaders(`fire-areas-${day}`));
+    }
     // Built answers cost nothing to slice; only a request that would build
     // new areas is counted (behind Caddy every user shares one bucket).
     if (!built && !building && !allow(clientKey(req)))
@@ -418,18 +472,7 @@ export function fireWatchProxy({
         .toISOString()
         .slice(0, 16)
         .replace(':', '');
-      const table = areasToCsv(
-        rows.map(({ area, distanceKm: km }) => ({
-          area: { ...area, cameras: cameraCount(area) },
-          distanceKm: km,
-        })),
-        { ...about, weatherRun: weather.about.run },
-      );
-      // The byte-order mark makes spreadsheet programs read it as UTF-8.
-      return send(200, `\ufeff${table}`, {
-        'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="fire-areas-${day}Z.csv"`,
-      });
+      return send(200, tableOf(rows, data), csvHeaders(`fire-areas-${day}Z`));
     }
     const listed = rows.slice(0, query.limit).map(listEntry);
     send(200, {
@@ -462,7 +505,12 @@ export function fireWatchProxy({
     server.httpServer.once('listening', () => {
       const stayFresh = () => {
         // One after the other: both need a lot of memory while they load.
-        refresh().then(followWeather);
+        refresh()
+          .then(followWeather)
+          .then(keepToday)
+          .catch((error) =>
+            console.warn('[fire-watch] not fresh:', error?.message),
+          );
         cameras.keepFresh();
       };
       stayFresh();
@@ -474,7 +522,7 @@ export function fireWatchProxy({
 
   return {
     name: 'fire-watch',
-    api: { refresh },
+    api: { refresh, keepToday },
     configureServer: install,
     configurePreviewServer: installHosted,
   };

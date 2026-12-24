@@ -22,13 +22,15 @@ RUN npm run build \
 FROM node:24.22.2-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf383b1920c
 WORKDIR /app
 # The program belongs to root and is not writable by the user it runs as. What
-# it keeps goes to /data: the logins (back these up) and the cache (no need).
+# it keeps goes to /data: the logins and the daily fire tables (back these up),
+# and the cache (no need).
 COPY --from=build /app /app
-RUN mkdir -p /data/accounts /data/cache \
+RUN mkdir -p /data/accounts /data/archive /data/cache \
   && chown -R node:node /data \
   && ln -s /data/cache .gev-cache
 USER node
-ENV NODE_ENV=production PORT=4173 WILDFIRE_DATA_DIR=/data/accounts
+ENV NODE_ENV=production PORT=4173 \
+  WILDFIRE_DATA_DIR=/data/accounts WILDFIRE_ARCHIVE_DIR=/data/archive
 VOLUME /data
 EXPOSE 4173
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --start-interval=2s --retries=4 \
