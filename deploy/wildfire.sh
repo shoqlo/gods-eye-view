@@ -114,8 +114,11 @@ switch_to() {
   before=$(setting WILDFIRE_VERSION)
   try_out "$1" || stop_with "version $1 does not start.${before:+ Version $before is still running.}"
   set_setting WILDFIRE_VERSION "$1"
-  compose up -d --remove-orphans
+  # The app first. Caddy holds every visitor until the app answers again, so
+  # replacing Caddy too, on the rare day it changes, must wait until then.
+  compose up -d --no-deps app
   if healthy; then
+    compose up -d --remove-orphans
     if [ -n "$before" ] && [ "$before" != "$1" ]; then
       set_setting WILDFIRE_PREVIOUS "$before"
     fi
