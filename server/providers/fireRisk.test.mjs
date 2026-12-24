@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { isInternal } from '../accounts/internal.js';
 import assert from 'node:assert/strict';
 
 import { fireRiskProxy, geometryPoint, perimeterOutline } from './fireRisk.js';
@@ -64,8 +65,10 @@ const bytes = (payload) =>
 function fakeSiblings({ rows = [perimeterRow()], wind = 'ok' } = {}) {
   const calls = [];
   const state = { rows, wind };
-  const fetchImpl = async (url) => {
+  const fetchImpl = async (url, { headers }) => {
     calls.push(url);
+    // Without this the sign-in gate of a hosted server would turn it away.
+    assert.ok(isInternal({ headers }));
     if (url.includes('/api/fire-perimeters')) {
       return json({ fetchedAt: NOW, rows: state.rows });
     }
@@ -286,11 +289,11 @@ test('a warm cache survives a failed perimeter refresh', async () => {
   let healthy = true;
   const handler = mount(
     fireRiskProxy({
-      fetchImpl: async (url) => {
+      fetchImpl: async (url, options) => {
         if (!healthy && url.includes('/api/fire-perimeters')) {
           throw new Error('upstream down');
         }
-        return siblings.fetchImpl(url);
+        return siblings.fetchImpl(url, options);
       },
       now: () => clock,
       assets: nearbyAssets,
@@ -378,11 +381,18 @@ test('one ranking serves every view, and cached views are never rate limited', a
   const siblings = fakeSiblings({
     rows: [
       perimeterRow(),
-      perimeterRow({ stableId: 'b', name: 'Second', acres: 50, containedPct: 90 }),
+      perimeterRow({
+        stableId: 'b',
+        name: 'Second',
+        acres: 50,
+        containedPct: 90,
+      }),
     ],
   });
   const handler = mount(plugin(siblings));
-  const first = await call(handler, { url: '/api/fire-risk?limit=100&outline=1' });
+  const first = await call(handler, {
+    url: '/api/fire-risk?limit=100&outline=1',
+  });
   assert.equal(first.status, 200);
   const fetchesAfterBuild = siblings.calls.length;
   for (let i = 0; i < 200; i++) {
@@ -392,7 +402,10 @@ test('one ranking serves every view, and cached views are never rate limited', a
     });
     assert.equal(reply.status, 200, `request ${i}`);
     assert.ok(reply.json.zones.length <= limit);
-    assert.equal(reply.json.zones.some((zone) => 'outline' in zone), i % 2 === 1);
+    assert.equal(
+      reply.json.zones.some((zone) => 'outline' in zone),
+      i % 2 === 1,
+    );
   }
   // Every variation was cut from the first build: no further upstream reads.
   assert.equal(siblings.calls.length, fetchesAfterBuild);

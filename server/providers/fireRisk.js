@@ -43,6 +43,7 @@ import {
   readResponseJsonCapped,
 } from './common/http.js';
 import { makeRateLimiter, clientKey } from './common/rate-limit.js';
+import { INTERNAL_HEADERS } from '../accounts/internal.js';
 
 /** Bundled asset packs, in the order they are counted. */
 const ASSET_PACKS = Object.freeze([
@@ -258,7 +259,7 @@ export function fireRiskProxy({
         const response = await fetchImpl(`http://${host}:${port}${path}`, {
           signal,
           redirect: 'error',
-          headers: { accept: '*/*' },
+          headers: { accept: '*/*', ...INTERNAL_HEADERS },
         });
         if (!response.ok) {
           await response.body?.cancel().catch(() => {});

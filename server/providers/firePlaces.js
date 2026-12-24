@@ -165,6 +165,35 @@ function nearestByVertex(entries, lat, lon, maxDeg) {
 }
 
 /**
+ * The countries, states and provinces whose name `wanted` accepts, named the
+ * way fire areas are labelled; at most three.
+ * @param {(name: string, iso2: ?string) => boolean} wanted The code is given
+ *   for countries only.
+ * @returns {Array<{label: string, country: string, state: ?string}>}
+ */
+export function findAreas(wanted) {
+  const { countries, states } = ensureIndex();
+  const full = (name) => FULL_NAMES[name] ?? name;
+  const width = ({ bbox: [west, , east] }) => east - west;
+  // A few islets are listed next to their country, under the same code.
+  const [country] = countries
+    .filter((entry) => wanted(full(entry.name), entry.iso2))
+    .sort((a, b) => width(b) - width(a));
+  return [
+    ...(country ? [{ country: full(country.country), state: null }] : []),
+    ...states
+      .filter((entry) => wanted(entry.name, null))
+      .map((entry) => ({ country: full(entry.country), state: entry.name })),
+  ]
+    .filter(({ country, state }) => state !== country)
+    .slice(0, 3)
+    .map((area) => ({
+      label: [area.state, area.country].filter(Boolean).join(', '),
+      ...area,
+    }));
+}
+
+/**
  * @returns {{label: string, near: ?string, state: ?string, country: ?string, iso2: ?string}}
  *   `label` is the state and country; `near` the nearest town, when one helps.
  */

@@ -1,5 +1,6 @@
 dist
 .gev-cache
+.wildfire
 .gev-logs
 screenshots
 qa-shots

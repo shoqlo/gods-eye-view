@@ -8,11 +8,15 @@ import { admitSameSiteRequest } from '../../../src/localRequestGate.mjs';
  * Refuses cross-site browser requests (foreign or opaque Origin, a
  * Sec-Fetch-Site other than same-origin/none, or reverse-proxy headers) while
  * keeping loopback non-browser tools and the HOST=0.0.0.0 LAN opt-in working.
+ * A reverse proxy is refused because it hides who is asking. Somebody the
+ * sign-in gate knows (`req.account`) is not hidden, so on a hosted server they
+ * are admitted by the keyless rule: still same-site only, still limited.
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
  * @returns {boolean} True when a 403 was sent.
  */
 export function admitSameSite(req, res) {
+  if (req.account) return admitSameSiteKeyless(req, res);
   const verdict = admitSameSiteRequest({
     hostHeader: req.headers?.host,
     protocol: req.socket?.encrypted ? 'https:' : 'http:',

@@ -79,7 +79,7 @@ const CAMERA_REFRESH_MS = 30_000;
 // Fire areas the person follows: kept in this browser, matched by id or place.
 const AREA_WATCH_KEY = 'gev.fire-watch.areas';
 const WEATHER_URL = '/api/fire-weather';
-const GEOCODE_URL = '/api/geocode';
+const TOWNS_URL = '/api/towns';
 const REFRESH_MS = 5 * 60_000;
 // Shared with the globe's Fire Watch panel (src/ui/fireWatch.js).
 const WATCH_KEY = 'gev.fire-watch.watched';
@@ -209,8 +209,20 @@ const el = {
   incidentsSection: $('incidents-section'),
   incidentsTitle: $('incidents-title'),
   watchAlert: $('watch-alert'),
+  signedOut: $('signed-out'),
   refineFor: [...document.querySelectorAll('[data-for]')],
 };
+
+/** Ask this server. A hosted one signs people out in time, and it says so. */
+async function ask(url, options) {
+  const response = await fetch(url, options);
+  if (response.status === 401 && el.signedOut.hidden) {
+    el.signedOut.hidden = false;
+    el.signedOut.querySelector('a').href =
+      `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+  }
+  return response;
+}
 
 let payload = null;
 let waiting = null; // a refresh that arrived while a fire was open
@@ -533,15 +545,6 @@ function wireControls() {
 
 /* -------------------------------------------------------------- places */
 
-function shortLabel(label) {
-  return String(label ?? '')
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .slice(0, 3)
-    .join(', ');
-}
-
 function setPlace(place) {
   el.placeChoices.hidden = true;
   update({
@@ -559,9 +562,7 @@ function placeNote(message) {
 async function findPlace(text) {
   const query = String(text ?? '').trim();
   if (!query) {
-    placeNote(
-      'Type a town, an address, or coordinates such as 40.59, -122.39.',
-    );
+    placeNote('Type a town, or coordinates such as 40.59, -122.39.');
     return;
   }
   const point = parseCoordinates(query);
@@ -574,79 +575,69 @@ async function findPlace(text) {
     return;
   }
   placeNote('Looking up the place…');
-  let response;
+  let answer;
   try {
-    response = await fetch(
-      `${GEOCODE_URL}?q=${encodeURIComponent(query.slice(0, 120))}`,
-      {
-        headers: { accept: 'application/json' },
-      },
+    const response = await ask(
+      `${TOWNS_URL}?q=${encodeURIComponent(query.slice(0, 120))}`,
+      { headers: { accept: 'application/json' } },
     );
+    if (response.status === 429) {
+      placeNote(
+        'Too many place searches just now. Wait a minute, or type coordinates.',
+      );
+      return;
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    answer = await response.json();
   } catch {
     placeNote(
       'Place search could not be reached. Type coordinates instead, or use your location.',
     );
     return;
   }
-  if (response.status === 401 || response.status === 403) {
+  const { towns, areas, wholeArea } = answer;
+  if (wholeArea) {
     placeNote(
-      'Place search needs you to be signed in. You can still type coordinates.',
+      `${areas[0].label} is a whole ${areas[0].state ? 'state or province' : 'country'}, not one place.`,
     );
+    showChoices('Do you mean:', towns, areas);
     return;
   }
-  if (response.status === 429) {
+  if (!towns.length) {
     placeNote(
-      'Too many place searches just now. Wait a minute, or type coordinates.',
-    );
-    return;
-  }
-  if (!response.ok) {
-    placeNote(
-      'Place search is unavailable on this server right now. Type coordinates instead, or use your location.',
-    );
-    return;
-  }
-  let results = [];
-  try {
-    const body = await response.json();
-    results = (Array.isArray(body?.results) ? body.results : [])
-      .map((result) => ({
-        lat: result?.geometry?.location?.lat,
-        lon: result?.geometry?.location?.lng,
-        label: shortLabel(result?.formatted_address),
-      }))
-      .filter((place) => finite(place.lat) && finite(place.lon) && place.label)
-      .slice(0, 5);
-  } catch {
-    results = [];
-  }
-  if (!results.length) {
-    placeNote(
-      `No place found for “${query}”. Add the state or country, or type coordinates.`,
+      `No town called “${query}” with more than 500 people. Check the spelling, try the nearest larger town, or type coordinates.`,
     );
     return;
   }
   placeNote('');
-  setPlace(results[0]);
-  showChoices(results.slice(1));
+  setPlace(towns[0]);
+  showChoices('Not the right place? Other matches:', towns.slice(1), areas);
 }
 
-function showChoices(others) {
+/** Every fire in a state or country: a filter on the world, not a distance. */
+function showArea({ country, state }) {
+  el.placeChoices.hidden = true;
+  placeNote('');
+  update({
+    ...clearRefinements(withGoal(criteria, 'world')),
+    country,
+    query: state ?? '',
+  });
+}
+
+function showChoices(lead, towns, areas) {
   el.placeChoices.textContent = '';
-  if (!others.length) {
-    el.placeChoices.hidden = true;
-    return;
-  }
-  el.placeChoices.appendChild(
-    make('span', '', 'Not the right place? Other matches:'),
-  );
-  for (const place of others) {
-    const button = make('button', '', place.label);
+  el.placeChoices.hidden = !towns.length && !areas.length;
+  el.placeChoices.appendChild(make('span', '', lead));
+  const choice = (label, choose) => {
+    const button = make('button', '', label);
     button.type = 'button';
-    button.addEventListener('click', () => setPlace(place));
+    button.addEventListener('click', choose);
     el.placeChoices.appendChild(button);
-  }
-  el.placeChoices.hidden = false;
+  };
+  for (const area of areas)
+    choice(`All fires in ${area.label}`, () => showArea(area));
+  for (const town of towns) choice(town.label, () => setPlace(town));
 }
 
 function useMyLocation() {
@@ -685,7 +676,7 @@ async function loadWeather(place) {
   Object.assign(weather, { key, state: 'loading', card: null, message: '' });
   drawWeather();
   try {
-    const response = await fetch(
+    const response = await ask(
       `${WEATHER_URL}?latitude=${place.lat.toFixed(4)}&longitude=${place.lon.toFixed(4)}`,
       { headers: { accept: 'application/json' } },
     );
@@ -1012,7 +1003,7 @@ async function loadAreas({ force = false } = {}) {
     return;
   areasKey = url;
   try {
-    const response = await fetch(url, {
+    const response = await ask(url, {
       headers: { accept: 'application/json' },
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -1057,7 +1048,7 @@ async function loadFollowed() {
     return;
   }
   try {
-    const response = await fetch(
+    const response = await ask(
       `${AREAS_URL}?limit=${watchedAreas.length}&watch=${encodeURIComponent(watchParameter(watchedAreas))}`,
       { headers: { accept: 'application/json' } },
     );
@@ -1386,7 +1377,7 @@ function fillAreaDetail(area, detail, star) {
     space.hidden = true;
     let points = null;
     try {
-      const response = await fetch(
+      const response = await ask(
         `${AREAS_URL}/area?id=${encodeURIComponent(area.id)}`,
         { headers: { accept: 'application/json' } },
       );
@@ -1499,7 +1490,7 @@ async function drawWeatherHere(point, host) {
   let assessment = null;
   let busy = false;
   try {
-    const response = await fetch(
+    const response = await ask(
       `${WEATHER_URL}?latitude=${point.lat.toFixed(4)}&longitude=${point.lon.toFixed(4)}`,
       { headers: { accept: 'application/json' } },
     );
@@ -1545,7 +1536,7 @@ async function drawWeatherHere(point, host) {
 /** Official incidents from every agency feed the server knows. */
 async function loadAlerts() {
   try {
-    const response = await fetch(ALERTS_URL, {
+    const response = await ask(ALERTS_URL, {
       headers: { accept: 'application/json' },
     });
     if (!response.ok) return;
@@ -1928,7 +1919,7 @@ async function showCameras(point, host, note) {
   }
   let answer = null;
   try {
-    const response = await fetch(
+    const response = await ask(
       `${CAMERAS_URL}?lat=${point.lat.toFixed(4)}&lon=${point.lon.toFixed(4)}&limit=${IMAGERY.maxCameras}`,
       { headers: { accept: 'application/json' } },
     );
@@ -2358,7 +2349,7 @@ function locationView(zone, host) {
 
 async function refreshList() {
   try {
-    const response = await fetch(RISK_URL, {
+    const response = await ask(RISK_URL, {
       headers: { accept: 'application/json' },
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);

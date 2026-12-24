@@ -110,18 +110,27 @@ test('the two scripts are served as modules from the real source files', () => {
     assert.equal(res.headers['Content-Type'], 'text/javascript; charset=utf-8');
     assert.equal(res.body, file);
   }
-  assert.match(WILDFIRE_PAGE_HTML, /<script type="module" src="\/wildfire\/app\.js"><\/script>/);
+  assert.match(
+    WILDFIRE_PAGE_HTML,
+    /<script type="module" src="\/wildfire\/app\.js"><\/script>/,
+  );
   assert.match(APP_JS, /from '\.\/finder\.js'/);
 });
 
 test('the document has no inline script', () => {
-  const scripts = [...WILDFIRE_PAGE_HTML.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
+  const scripts = [
+    ...WILDFIRE_PAGE_HTML.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g),
+  ];
   assert.equal(scripts.length, 1);
   for (const [, attributes, body] of scripts) {
     assert.match(attributes, /src="/);
     assert.equal(body.trim(), '');
   }
-  assert.doesNotMatch(WILDFIRE_PAGE_HTML, /\son[a-z]+="/i, 'no inline event handlers');
+  assert.doesNotMatch(
+    WILDFIRE_PAGE_HTML,
+    /\son[a-z]+="/i,
+    'no inline event handlers',
+  );
 });
 
 test('"Report a problem" appears only for a real address', () => {
@@ -156,6 +165,31 @@ test('"Report a problem" appears only for a real address', () => {
   assert.doesNotMatch(served(''), /Report a problem/);
 });
 
+test('the page shows who is signed in, as text, and people only to those who may invite', () => {
+  let handler;
+  wildfirePage().configureServer({
+    middlewares: { use: (_path, fn) => (handler = fn) },
+  });
+  const served = (account) => {
+    const { req, res } = exchange();
+    req.account = account;
+    handler(req, res);
+    return res.body;
+  };
+  assert.doesNotMatch(served(undefined), /href="\/account"|href="\/people"/);
+  const sam = served({ name: 'sam$&<b>', admin: false });
+  assert.match(sam, /href="\/account">Your login \(sam\$&amp;&lt;b&gt;\)<\/a>/);
+  assert.doesNotMatch(sam, /href="\/people"/);
+  assert.match(served({ name: 'boss', admin: true }), /href="\/people"/);
+});
+
+test('what is hidden is not shown because its class sets a display', () => {
+  assert.match(
+    WILDFIRE_PAGE_HTML,
+    /\[hidden\] \{ display: none !important; \}/,
+  );
+});
+
 test('the page script parses', () => {
   for (const file of [APP_FILE, FINDER_FILE]) {
     const result = spawnSync(process.execPath, ['--check', file.pathname], {
@@ -172,7 +206,12 @@ test('HEAD returns the headers without a body', () => {
 });
 
 test('a deep path under the mount is a 404, not the document', () => {
-  for (const url of ['/secrets', '/app.js/x', '/../package.json', '/finder.test.mjs']) {
+  for (const url of [
+    '/secrets',
+    '/app.js/x',
+    '/../package.json',
+    '/finder.test.mjs',
+  ]) {
     const res = serve({ url });
     assert.equal(res.status, 404, url);
   }
@@ -200,7 +239,7 @@ test('the page reads only its own fire, weather, place and camera routes', () =>
     '/api/fire-risk',
     '/api/fire-watch',
     '/api/fire-weather',
-    '/api/geocode',
+    '/api/towns',
   ]);
 });
 
@@ -214,16 +253,25 @@ test('nothing served carries a credential, token or key name', () => {
     'password',
     'Authorization',
   ]) {
-    assert.equal(SERVED.includes(forbidden), false, `must not mention ${forbidden}`);
+    assert.equal(
+      SERVED.includes(forbidden),
+      false,
+      `must not mention ${forbidden}`,
+    );
   }
 });
 
 test('every band choice the page offers is one the index knows', () => {
   const select = WILDFIRE_PAGE_HTML.slice(
     WILDFIRE_PAGE_HTML.indexOf('<select id="band">'),
-    WILDFIRE_PAGE_HTML.indexOf('</select>', WILDFIRE_PAGE_HTML.indexOf('<select id="band">')),
+    WILDFIRE_PAGE_HTML.indexOf(
+      '</select>',
+      WILDFIRE_PAGE_HTML.indexOf('<select id="band">'),
+    ),
   );
-  const ids = [...select.matchAll(/<option value="([a-z]*)">/g)].map((match) => match[1]);
+  const ids = [...select.matchAll(/<option value="([a-z]*)">/g)].map(
+    (match) => match[1],
+  );
   assert.equal(ids[0], '');
   const known = new Set(RISK_BANDS.map((band) => band.id));
   for (const id of ids.slice(1)) assert.ok(known.has(id), id);
@@ -240,12 +288,22 @@ test('the document links only to itself, its script and the globe', () => {
   const hrefs = [...WILDFIRE_PAGE_HTML.matchAll(/(?:href|src)="([^"]*)"/g)].map(
     (match) => match[1],
   );
-  const internal = [...new Set(hrefs.filter((href) => !href.startsWith('data:')))].sort();
-  assert.deepEqual(internal, ['#help', '#lists', '/', '/wildfire/app.js']);
+  const internal = [
+    ...new Set(hrefs.filter((href) => !href.startsWith('data:'))),
+  ].sort();
+  assert.deepEqual(internal, [
+    '#help',
+    '#lists',
+    '/',
+    '/login',
+    '/wildfire/app.js',
+  ]);
 });
 
 test('the scripts reach only the outside hosts the policy names', () => {
-  const urls = [...SERVED.matchAll(/https?:\/\/[^\s"'`<>)]+/g)].map((match) => match[0]);
+  const urls = [...SERVED.matchAll(/https?:\/\/[^\s"'`<>)]+/g)].map(
+    (match) => match[0],
+  );
   const hosts = [...new Set(urls.map((url) => new URL(url).host))].sort();
   assert.deepEqual(hosts, [
     'cameras.alertcalifornia.org',
@@ -280,15 +338,29 @@ test('the location view is honest about what it is and who supplies it', () => {
   assert.match(WILDFIRE_PAGE_HTML, /NASA GIBS/);
   assert.match(SERVED, /ALERTCalifornia/);
   assert.match(SERVED, /Cameras exist only where an operator publishes them/);
-  assert.match(SERVED, /not a confirmed wildfire|not confirmed wildfires|not proof of a wildfire/);
+  assert.match(
+    SERVED,
+    /not a confirmed wildfire|not confirmed wildfires|not proof of a wildfire/,
+  );
   assert.match(APP_JS, /Road cameras mostly show road/);
   assert.match(WILDFIRE_PAGE_HTML, /does <em>not<\/em> predict the next/);
 });
 
 test('nothing served builds markup from strings', () => {
-  for (const pattern of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'eval(', 'new Function']) {
+  for (const pattern of [
+    'innerHTML',
+    'outerHTML',
+    'insertAdjacentHTML',
+    'document.write',
+    'eval(',
+    'new Function',
+  ]) {
     assert.equal(APP_JS.includes(pattern), false, `app.js uses ${pattern}`);
-    assert.equal(FINDER_JS.includes(pattern), false, `finder.js uses ${pattern}`);
+    assert.equal(
+      FINDER_JS.includes(pattern),
+      false,
+      `finder.js uses ${pattern}`,
+    );
   }
 });
 

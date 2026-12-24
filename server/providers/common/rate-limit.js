@@ -57,8 +57,14 @@ export function makeCostRateLimiter(envValue, defaultPerMin) {
  * NOT trust X-Forwarded-For (client-controlled; a rotating value would mint fresh
  * quota and grow the limiter map). This is a localhost dev proxy, so the socket
  * address is the real client.
+ *
+ * On a hosted server everybody arrives from the reverse proxy's address, and
+ * would share one person's quota. There the sign-in gate says who is asking
+ * (`server/accounts/gate.js` sets `req.account`; no header can), so the quota is
+ * that person's own.
  */
 export function clientKey(req) {
+  if (req.account) return `account ${req.account.name}`;
   return String(req.socket?.remoteAddress || 'local');
 }
 

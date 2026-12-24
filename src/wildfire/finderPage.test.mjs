@@ -14,6 +14,7 @@ import {
 import { createFireHistory } from '../../server/providers/fireHistory.js';
 import { placeAt } from '../../server/providers/firePlaces.js';
 import { fireWatchProxy } from '../../server/providers/fireWatch.js';
+import { townSearchProxy } from '../../server/providers/townSearch.js';
 import { WILDFIRE_PAGE_HTML } from '../../server/providers/wildfirePage.js';
 import {
   DAY,
@@ -46,8 +47,16 @@ const AMAZON = Array.from({ length: 130 }, (_, i) => ({
 function detections(to = DATA_END, extra = []) {
   return [
     ...heartbeat({ from: TODAY - 8 * DAY, to }),
-    ...fire(GHANA, TODAY, { 0: [1500, 100], '-1': [1500, 100], '-2': [1500, 100] }),
-    ...fire(KIMBERLEY, TODAY, { 0: [800, 80], '-1': [200, 20], '-2': [200, 20] }),
+    ...fire(GHANA, TODAY, {
+      0: [1500, 100],
+      '-1': [1500, 100],
+      '-2': [1500, 100],
+    }),
+    ...fire(KIMBERLEY, TODAY, {
+      0: [800, 80],
+      '-1': [200, 20],
+      '-2': [200, 20],
+    }),
     ...fire(NSW, TODAY, { 0: [90, 0] }),
     ...fire(CALIFORNIA, TODAY, { '-2': [300, 50] }),
     ...AMAZON.flatMap((place) => fire(place, TODAY, { '-1': [30, 0] })),
@@ -65,8 +74,20 @@ let delivery = {
 const cameras = createFireCameras({
   fetchImpl: async () => new Response('{"features":[]}'),
   readCatalog: async () => [
-    { id: 'nsw-1', name: 'Great Western Hwy at Katoomba', lat: -33.3, lon: 150.35, credit: 'Live Traffic NSW' },
-    { id: 'nsw-dead', name: 'Bells Line of Road', lat: -33.28, lon: 150.45, credit: 'Live Traffic NSW' },
+    {
+      id: 'nsw-1',
+      name: 'Great Western Hwy at Katoomba',
+      lat: -33.3,
+      lon: 150.35,
+      credit: 'Live Traffic NSW',
+    },
+    {
+      id: 'nsw-dead',
+      name: 'Bells Line of Road',
+      lat: -33.28,
+      lon: 150.45,
+      credit: 'Live Traffic NSW',
+    },
     { id: 'tallinn', name: 'Tallinn', lat: 59.4, lon: 24.7, credit: 'Tallinn' },
   ],
 });
@@ -82,7 +103,9 @@ const fireWatch = fireWatchProxy({
   // A place name that tries to be markup.
   lookupPlace: (lat, lon) => {
     const place = placeAt(lat, lon);
-    return place.country === 'Ghana' ? { ...place, near: '<b>Kintampo</b>' } : place;
+    return place.country === 'Ghana'
+      ? { ...place, near: '<b>Kintampo</b>' }
+      : place;
   },
 });
 const fireAlerts = fireAlertsProxy({
@@ -130,7 +153,12 @@ const zone = (fields) => ({
 const RISK = {
   generatedAt: NOW - 180_000,
   riskVersion: '1.0.0',
-  bands: RISK_BANDS.map(({ id, label, min, colour }) => ({ id, label, min, colour })),
+  bands: RISK_BANDS.map(({ id, label, min, colour }) => ({
+    id,
+    label,
+    min,
+    colour,
+  })),
   counts: { scored: 3, returned: 3, truncated: false },
   conditions: {
     perimeters: { status: 'ok', fetchedAt: NOW - 120_000 },
@@ -187,28 +215,21 @@ const WEATHER = {
     peak_24h: { time: '2026-12-20T22:00:00.000Z', ffwi: 58.3 },
     red_flag_hours_24h: 3,
     drivers: ['humidity down to 11%', 'wind 38 km/h'],
-    trend: { direction: 'rising', changePct: 45, pastPeakFfwi: 40, nextPeakFfwi: 58 },
+    trend: {
+      direction: 'rising',
+      changePct: 45,
+      pastPeakFfwi: 40,
+      nextPeakFfwi: 58,
+    },
   },
 };
-const PLACES = {
-  status: 'ok',
-  results: [
-    {
-      geometry: { location: { lat: 40.5865, lng: -122.3917 } },
-      formatted_address: 'Redding, Shasta County, California, United States',
-    },
-    {
-      geometry: { location: { lat: 38.1, lng: -122.1 } },
-      formatted_address: 'Redding Street, Somewhere, California, United States',
-    },
-  ],
-};
-
 /* -------------------------------------------------------- the server */
 
 function mounted(plugin) {
   let handler;
-  plugin.configureServer({ middlewares: { use: (_path, fn) => (handler = fn) } });
+  plugin.configureServer({
+    middlewares: { use: (_path, fn) => (handler = fn) },
+  });
   return (url) =>
     new Promise((resolve) => {
       const res = {
@@ -218,11 +239,18 @@ function mounted(plugin) {
           this.headers = headers;
         },
         end(body) {
-          resolve(new Response(body, { status: this.status, headers: this.headers }));
+          resolve(
+            new Response(body, { status: this.status, headers: this.headers }),
+          );
         },
       };
       handler(
-        { url: url || '/', method: 'GET', headers: {}, socket: { remoteAddress: '127.0.0.1' } },
+        {
+          url: url || '/',
+          method: 'GET',
+          headers: {},
+          socket: { remoteAddress: '127.0.0.1' },
+        },
         res,
       );
     });
@@ -231,10 +259,12 @@ const routes = {
   '/api/fire-watch': mounted(fireWatch),
   '/api/fire-cameras': mounted(fireCamerasProxy({ cameras })),
   '/api/fire-alerts': mounted(fireAlerts),
+  '/api/towns': mounted(townSearchProxy()),
 };
 
 const requests = [];
 let fireListDown = false;
+let signedOut = false;
 globalThis.fetch = async (input) => {
   const url = String(input);
   requests.push(url);
@@ -243,6 +273,7 @@ globalThis.fetch = async (input) => {
       status,
       headers: { 'content-type': 'application/json' },
     });
+  if (signedOut) return reply({ error: 'sign_in_needed' }, 401);
   for (const [mount, handle] of Object.entries(routes))
     if (url.startsWith(mount)) {
       if (fireListDown && mount === '/api/fire-watch')
@@ -251,7 +282,6 @@ globalThis.fetch = async (input) => {
     }
   if (url.startsWith('/api/fire-risk')) return reply(RISK);
   if (url.startsWith('/api/fire-weather')) return reply(WEATHER);
-  if (url.startsWith('/api/geocode')) return reply(PLACES);
   if (url.startsWith('/api/cctv/frame/'))
     return new Response(new Uint8Array(64), {
       headers: {
@@ -262,7 +292,8 @@ globalThis.fetch = async (input) => {
     });
   return reply({ error: 'not found' }, 404);
 };
-const lastRequest = (start) => requests.filter((url) => url.startsWith(start)).at(-1);
+const lastRequest = (start) =>
+  requests.filter((url) => url.startsWith(start)).at(-1);
 
 /* ---------------------------------------------------------- the page */
 
@@ -289,7 +320,13 @@ localStorage.setItem(
   'gev.fire-watch.areas',
   JSON.stringify([
     { id: 'fa_old_name', ...CALIFORNIA, label: 'Lassen fire', detections24: 5 },
-    { id: 'fa_gone', lat: 10, lon: 10, label: 'Old fire in Nigeria', detections24: 5 },
+    {
+      id: 'fa_gone',
+      lat: 10,
+      lon: 10,
+      label: 'Old fire in Nigeria',
+      detections24: 5,
+    },
   ]),
 );
 
@@ -305,13 +342,19 @@ const $ = (id) => document.getElementById(id);
 const text = (id) => $(id).textContent;
 const incidentRows = () => [...document.querySelectorAll('#results li.row')];
 const areaRows = () => [...document.querySelectorAll('#areas li.row')];
-const names = () => areaRows().map((row) => row.querySelector('.name').firstChild.textContent);
+const names = () =>
+  areaRows().map((row) => row.querySelector('.name').firstChild.textContent);
 const rowNamed = (pattern) =>
-  areaRows().find((row) => pattern.test(row.querySelector('.name').textContent));
+  areaRows().find((row) =>
+    pattern.test(row.querySelector('.name').textContent),
+  );
 const goal = (id) => document.querySelector(`[data-goal="${id}"]`);
-const count = (id) => document.querySelector(`[data-count="${id}"]`).textContent;
+const count = (id) =>
+  document.querySelector(`[data-count="${id}"]`).textContent;
 const button = (host, label) =>
-  [...host.querySelectorAll('button')].find((node) => node.textContent === label);
+  [...host.querySelectorAll('button')].find(
+    (node) => node.textContent === label,
+  );
 function choose(id, value) {
   $(id).value = value;
   $(id).dispatchEvent(new Event('change'));
@@ -325,7 +368,10 @@ function open(row) {
 /** The worldwide list, whatever its length: old fires go quiet as days pass. */
 const worldwide = () => /burning worldwide/.test(text('areas-summary'));
 const listed = (predicate, label) =>
-  settle(() => $('areas').getAttribute('aria-busy') === 'false' && predicate(), label);
+  settle(
+    () => $('areas').getAttribute('aria-busy') === 'false' && predicate(),
+    label,
+  );
 
 // The hosted server reads the camera lists as it starts.
 await cameras.refresh();
@@ -383,8 +429,12 @@ test('names from outside are shown as text, never run as markup', () => {
 
 test('"Growing now" asks for new, relit and growing fires, biggest gain first', async () => {
   goal('growing').click();
-  await listed(() => /new, burning again or growing/.test(text('areas-summary')), 'the list');
-  const asked = new URL(lastRequest('/api/fire-watch?'), 'http://x').searchParams;
+  await listed(
+    () => /new, burning again or growing/.test(text('areas-summary')),
+    'the list',
+  );
+  const asked = new URL(lastRequest('/api/fire-watch?'), 'http://x')
+    .searchParams;
   assert.equal(asked.get('status'), 'new,back,growing');
   assert.equal(asked.get('sort'), 'change');
   assert.match(names()[0], /Western Australia/);
@@ -400,7 +450,10 @@ test('a filter searches every fire, not the ones on screen', async () => {
   );
   choose('country', 'Australia');
   await listed(() => areaRows().length === 2, 'the Australian fires');
-  assert.equal(text('areas-summary'), '2 fire areas burning · Australia · most powerful first');
+  assert.equal(
+    text('areas-summary'),
+    '2 fire areas burning · Australia · most powerful first',
+  );
   choose('power', '100');
   await listed(() => areaRows().length === 1, 'the strong one');
   assert.equal(text('refine-count'), '(2 active)');
@@ -439,20 +492,41 @@ test('Download CSV saves every matching fire, not just the page', async () => {
 
 test('opening a fire shows its change with the uncertainty, its week, and the weather', async () => {
   const detail = open(rowNamed(/Western Australia/));
-  assert.match(detail.textContent, /440 MWFire power per satellite pass, latest day and night/);
+  assert.match(
+    detail.textContent,
+    /440 MWFire power per satellite pass, latest day and night/,
+  );
   assert.match(detail.textContent, /110 MWThe same passes one day earlier/);
-  assert.match(detail.textContent, /\+300%Change\. The true value is likely between \+\d+% and \+\d+%/);
-  assert.match(detail.textContent, /Latest pass: NOAA-21, 2026-12-20 \d\d:\d\d UTC/);
+  assert.match(
+    detail.textContent,
+    /\+300%Change\. The true value is likely between \+\d+% and \+\d+%/,
+  );
+  assert.match(
+    detail.textContent,
+    /Latest pass: NOAA-21, 2026-12-20 \d\d:\d\d UTC/,
+  );
   assert.match(detail.textContent, /not a confirmed wildfire/);
   // The chart: one slot per half day, described in words, with its numbers.
   assert.equal(detail.querySelectorAll('.week-bars .slot').length, 14);
-  assert.match(detail.querySelector('.week-plot').getAttribute('aria-label'), /Afternoon passes: .*200, 800\./);
+  assert.match(
+    detail.querySelector('.week-plot').getAttribute('aria-label'),
+    /Afternoon passes: .*200, 800\./,
+  );
   assert.equal(detail.querySelectorAll('.week-table td').length, 28);
-  assert.match(detail.querySelector('.week-table').textContent, /Sun 20 Dec, afternoon passes800 MW$/);
+  assert.match(
+    detail.querySelector('.week-table').textContent,
+    /Sun 20 Dec, afternoon passes800 MW$/,
+  );
   await settle(() => /Very high/.test(detail.textContent), 'the weather');
-  assert.match(detail.textContent, /Rising \+45%: worst hour ahead 58 of 100, against 40/);
+  assert.match(
+    detail.textContent,
+    /Rising \+45%: worst hour ahead 58 of 100, against 40/,
+  );
   assert.match(detail.textContent, /not a forecast of the fire/);
-  await settle(() => /No live public camera is in reach/.test(detail.textContent), 'the camera answer');
+  await settle(
+    () => /No live public camera is in reach/.test(detail.textContent),
+    'the camera answer',
+  );
 });
 
 test('live cameras: a dead one says so instead of showing a stand-in picture', async () => {
@@ -463,33 +537,59 @@ test('live cameras: a dead one says so instead of showing a stand-in picture', a
     /Official: Watch and Act · Bush Fire · Out of control · 850 ha · NSW Rural Fire Service/,
   );
   const detail = open(nsw);
-  assert.match(detail.textContent, /BELLS LINE OF ROAD \(\d+ km from the satellite centre\).*updated 60 min ago/);
+  assert.match(
+    detail.textContent,
+    /BELLS LINE OF ROAD \(\d+ km from the satellite centre\).*updated 60 min ago/,
+  );
   await settle(
-    () => detail.querySelectorAll('figure.cam').length === 2 && /not answering right now/.test(detail.textContent),
+    () =>
+      detail.querySelectorAll('figure.cam').length === 2 &&
+      /not answering right now/.test(detail.textContent),
     'the cameras',
   );
-  const [dead, live] = [...detail.querySelectorAll('figure.cam')].sort((a, b) =>
-    a.textContent.includes('Bells') ? -1 : b.textContent.includes('Bells') ? 1 : 0,
+  const [dead, live] = [...detail.querySelectorAll('figure.cam')].sort(
+    (a, b) =>
+      a.textContent.includes('Bells')
+        ? -1
+        : b.textContent.includes('Bells')
+          ? 1
+          : 0,
   );
   assert.match(dead.textContent, /not answering right now/);
   assert.equal(dead.querySelector('img').hidden, true);
   assert.equal(dead.querySelector('img').getAttribute('src'), null);
-  await settle(() => live.querySelector('img').getAttribute('src'), 'the live picture');
-  assert.match(live.textContent, /Great Western Hwy at Katoomba · 13 km away · road or public camera · Live Traffic NSW/);
+  await settle(
+    () => live.querySelector('img').getAttribute('src'),
+    'the live picture',
+  );
+  assert.match(
+    live.textContent,
+    /Great Western Hwy at Katoomba · 13 km away · road or public camera · Live Traffic NSW/,
+  );
 });
 
 test('"View from space" draws the detections on the satellite frame', async () => {
   const detail = rowNamed(/Western Australia/).querySelector('.detail');
   button(detail, 'View from space').click();
-  await settle(() => detail.querySelector('.sat svg circle'), 'the detection dots');
+  await settle(
+    () => detail.querySelector('.sat svg circle'),
+    'the detection dots',
+  );
   assert.equal(detail.querySelectorAll('.sat svg circle').length, 80);
   assert.equal(detail.querySelectorAll('.sat svg circle.recent').length, 40);
   assert.match(
     detail.querySelector('.loc > .sat img').getAttribute('src'),
     /^https:\/\/gibs\.earthdata\.nasa\.gov\//,
   );
-  assert.match(detail.querySelector('.orbit').textContent, /Watch from orbit: Himawari, every 10 minutes/);
-  assert.doesNotMatch(detail.textContent, /ALERTCalifornia/, 'no Californian cameras in Australia');
+  assert.match(
+    detail.querySelector('.orbit').textContent,
+    /Watch from orbit: Himawari, every 10 minutes/,
+  );
+  assert.doesNotMatch(
+    detail.textContent,
+    /ALERTCalifornia/,
+    'no Californian cameras in Australia',
+  );
 });
 
 test('a link to one fire opens that fire', async () => {
@@ -510,7 +610,10 @@ test('a link to one fire opens that fire', async () => {
       `/api/fire-watch?lat=${link.searchParams.get('lat')}&lon=${link.searchParams.get('lon')}&r=25&quiet=1`,
     )
   ).json();
-  assert.deepEqual(answer.areas.map((entry) => entry.id), [row.dataset.id]);
+  assert.deepEqual(
+    answer.areas.map((entry) => entry.id),
+    [row.dataset.id],
+  );
 });
 
 test('newer data never pulls the list out from under an open fire', async () => {
@@ -519,7 +622,10 @@ test('newer data never pulls the list out from under an open fire', async () => 
   delivery = {
     ...delivery,
     at: 2,
-    fires: detections(to, pass(NSW, passTime(TODAY + DAY, NSW.lon, 'night'), 200)),
+    fires: detections(
+      to,
+      pass(NSW, passTime(TODAY + DAY, NSW.lon, 'night'), 200),
+    ),
   };
   await fireWatch.api.refresh();
   const reading = rowNamed(/Western Australia/);
@@ -539,21 +645,37 @@ test('newer data never pulls the list out from under an open fire', async () => 
   document.querySelector('#status button').click();
   assert.doesNotMatch(text('status'), /newer data is ready/);
   assert.ok(rowNamed(/Western Australia/) !== reading, 'updated once asked');
-  assert.equal(rowNamed(/Western Australia/).querySelector('details').open, true);
-  assert.match(rowNamed(/New South Wales/).textContent, /Seen again since you opened this page/);
+  assert.equal(
+    rowNamed(/Western Australia/).querySelector('details').open,
+    true,
+  );
+  assert.match(
+    rowNamed(/New South Wales/).textContent,
+    /Seen again since you opened this page/,
+  );
 });
 
 test('following fires: found under a new name, kept when quiet, honest when gone', async () => {
-  assert.equal($('watch-alert').hidden, true, 'an old watchlist raises no false alarm');
+  assert.equal(
+    $('watch-alert').hidden,
+    true,
+    'an old watchlist raises no false alarm',
+  );
   goal('watched').click();
   await listed(() => areaRows().length === 2, 'the watchlist');
   const [quiet, gone] = areaRows();
   assert.match(quiet.textContent, /QUIET/);
   assert.match(quiet.textContent, /California/);
-  assert.match(gone.textContent, /Old fire in Nigeria.*No heat seen here for two days/);
+  assert.match(
+    gone.textContent,
+    /Old fire in Nigeria.*No heat seen here for two days/,
+  );
   button(gone, 'Stop following').click();
   await listed(() => areaRows().length === 1, 'the shorter watchlist');
-  assert.equal(JSON.parse(localStorage.getItem('gev.fire-watch.areas')).length, 1);
+  assert.equal(
+    JSON.parse(localStorage.getItem('gev.fire-watch.areas')).length,
+    1,
+  );
 });
 
 test('a followed fire that is seen again raises an alert, anywhere on the page', async () => {
@@ -592,7 +714,10 @@ test('a followed fire that is seen again raises an alert, anywhere on the page',
 test('the US incident list: refine by state, clear', () => {
   assert.equal($('areas-section').hidden, true);
   assert.equal($('incidents-section').hidden, false);
-  assert.deepEqual(incidentRows().map((row) => row.dataset.id), ['park', 'smith', 'evil']);
+  assert.deepEqual(
+    incidentRows().map((row) => row.dataset.id),
+    ['park', 'smith', 'evil'],
+  );
   const state = $('state');
   assert.equal(state.closest('label').hidden, false);
   assert.equal($('country').closest('label').hidden, true);
@@ -610,9 +735,15 @@ test('incident names are shown as text, and opening one explains the score', () 
   const park = incidentRows().find((row) => row.dataset.id === 'park');
   const detail = open(park);
   assert.match(detail.textContent, /Why this score/);
-  assert.match(detail.textContent, /2 datacenter or dam sites within 25 km · nearest 9\.4 km · 1 downwind/);
+  assert.match(
+    detail.textContent,
+    /2 datacenter or dam sites within 25 km · nearest 9\.4 km · 1 downwind/,
+  );
   button(detail, 'Watch').click();
-  assert.deepEqual(JSON.parse(localStorage.getItem('gev.fire-watch.watched')).sort(), ['park', 'smith']);
+  assert.deepEqual(
+    JSON.parse(localStorage.getItem('gev.fire-watch.watched')).sort(),
+    ['park', 'smith'],
+  );
 });
 
 test('an open incident, and the keyboard, survive answers that arrive meanwhile', async () => {
@@ -623,7 +754,8 @@ test('an open incident, and the keyboard, survive answers that arrive meanwhile'
   const asked = requests.length;
   fiveMinutes();
   await settle(
-    () => requests.slice(asked).some((url) => url.startsWith('/api/fire-alerts')),
+    () =>
+      requests.slice(asked).some((url) => url.startsWith('/api/fire-alerts')),
     'the refresh',
   );
   await new Promise((resolve) => setTimeout(resolve, 30));
@@ -638,22 +770,48 @@ test('near a place: its fire weather, its fires, and what to try when there are 
   goal('near').click();
   $('place-input').value = 'Redding';
   $('place-form').dispatchEvent(new Event('submit', { cancelable: true }));
-  await listed(() => /Redding, Shasta County, California/.test(text('summary')), 'the geocoded place');
-  assert.match(text('place-choices'), /Other matches:Redding Street/);
+  await listed(
+    () => /Redding, California, United States/.test(text('summary')),
+    'the town',
+  );
+  assert.match(
+    text('place-choices'),
+    /Other matches:Redding, Scotland, United Kingdom/,
+  );
   await settle(() => /Very high/.test(text('weather')), 'the weather card');
-  assert.match(text('weather'), /Rising \+45%: worst hour ahead 58 of 100, against 40/);
+  assert.match(
+    text('weather'),
+    /Rising \+45%: worst hour ahead 58 of 100, against 40/,
+  );
   assert.match(text('weather'), /not an official fire-danger rating/);
   assert.equal($('incidents-section').hidden, false);
-  assert.match(text('areas-empty'), /No satellite has seen fire within 100 km in the last two days\. Try 250 km/);
+  assert.match(
+    text('areas-empty'),
+    /No satellite has seen fire within 100 km in the last two days\. Try 250 km/,
+  );
+
+  $('place-input').value = 'Nowhere Junction';
+  $('place-form').dispatchEvent(new Event('submit', { cancelable: true }));
+  await settle(() => /No town called/.test(text('place-note')), 'no such town');
+  assert.match(text('summary'), /Redding/, 'and the last place stays');
 
   $('place-input').value = '-17.96, 122.24';
   $('place-form').dispatchEvent(new Event('submit', { cancelable: true }));
   choose('radius', '25');
-  await listed(() => /within 25 km .*Try 50 km/.test(text('areas-empty')), 'nothing close');
+  await listed(
+    () => /within 25 km .*Try 50 km/.test(text('areas-empty')),
+    'nothing close',
+  );
   choose('radius', '50');
   await listed(() => areaRows().length === 1, 'the quiet fire further out');
-  assert.match(text('areas-summary'), /^1 fire area within 50 km of -17\.960, 122\.240/);
-  assert.match(areaRows()[0].textContent, /QUIET.*Last seen \d+ h ago.*39 km away/);
+  assert.match(
+    text('areas-summary'),
+    /^1 fire area within 50 km of -17\.960, 122\.240/,
+  );
+  assert.match(
+    areaRows()[0].textContent,
+    /QUIET.*Last seen \d+ h ago.*39 km away/,
+  );
   assert.equal(count('near'), '1 area');
 });
 
@@ -661,15 +819,25 @@ test('"Watch live" lists the fires with a live public camera in reach', async ()
   goal('cameras').click();
   await listed(() => areaRows().length === 1, 'the camera list');
   assert.match(names()[0], /New South Wales/);
-  assert.match(text('areas-summary'), /^1 fire area with a live public camera in reach/);
+  assert.match(
+    text('areas-summary'),
+    /^1 fire area with a live public camera in reach/,
+  );
 });
 
 test('when the fire list fails the page says so, keeps working, and recovers', async () => {
   fireListDown = true;
   goal('growing').click();
   await settle(() => !$('areas-empty').hidden, 'the message');
-  assert.match(text('areas-empty'), /Worldwide satellite fires are unavailable/);
-  assert.equal(areaRows().length, 0, 'the previous answer is not passed off as this one');
+  assert.match(
+    text('areas-empty'),
+    /Worldwide satellite fires are unavailable/,
+  );
+  assert.equal(
+    areaRows().length,
+    0,
+    'the previous answer is not passed off as this one',
+  );
   goal('attention').click();
   assert.equal(incidentRows().length, 3);
   fireListDown = false;
@@ -677,4 +845,48 @@ test('when the fire list fails the page says so, keeps working, and recovers', a
   await listed(worldwide, 'the list again');
   assert.ok(areaRows().length > 0);
   assert.equal($('areas-empty').hidden, true);
+});
+
+test('a state or a country is a list of its fires, not a distance from a point', async () => {
+  const offered = async (name) => {
+    goal('near').click();
+    $('place-input').value = name;
+    $('place-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle(
+      () => /is a whole \w[\w ]*, not one place/.test(text('place-note')),
+      'the question back',
+    );
+    return $('place-choices').querySelector('button');
+  };
+  const state = await offered('western australia');
+  assert.equal(state.textContent, 'All fires in Western Australia, Australia');
+  state.click();
+  await listed(
+    () => /q=Western\+Australia&co=Australia/.test(location.search),
+    'the state',
+  );
+  const query = new URL(lastRequest('/api/fire-watch'), location.href)
+    .searchParams;
+  assert.equal(query.get('country'), 'Australia');
+  assert.equal(query.get('q'), 'Western Australia');
+  assert.equal(query.has('lat'), false);
+
+  (await offered('brasil')).click();
+  await listed(() => /[?&]co=Brazil$/.test(location.search), 'the country');
+  assert.equal($('q').value, '');
+  $('clear').click();
+  await listed(() => !/co=/.test(location.search), 'the whole world again');
+});
+
+test('when the server has signed the person out, the page says so and leads back', async () => {
+  assert.equal($('signed-out').hidden, true);
+  signedOut = true;
+  goal('growing').click();
+  await settle(() => !$('signed-out').hidden, 'the notice');
+  assert.match(text('signed-out'), /You are signed out\. Sign in again/);
+  assert.equal(
+    $('signed-out').querySelector('a').getAttribute('href'),
+    `/login?next=${encodeURIComponent(location.pathname + location.search)}`,
+  );
+  signedOut = false;
 });

@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
 import { resolveAllowedHosts } from '../../build/allowedHosts.js';
 import { createBrowserViteConfig } from '../../build/vite.js';
+import { accountsPlugin, publicOrigin } from '../accounts/gate.js';
 import { localProviderPlugins } from '../providers/local.js';
 import { localMcpPlugin } from '../mcp/plugin.js';
 import { apiNotFoundPlugin } from './api-not-found.js';
@@ -21,8 +22,10 @@ export function standaloneConfig(
     if (process.env[key] === undefined) process.env[key] = value;
   }
   const tools = standaloneVoiceTools();
+  const site = publicOrigin(process.env.WILDFIRE_ORIGIN);
   return createBrowserViteConfig({
     plugins: [
+      accountsPlugin(),
       ...localProviderPlugins({
         realtime: { tools },
         gemini: { tools },
@@ -39,7 +42,11 @@ export function standaloneConfig(
     mapillaryToken: process.env.MAPILLARY_CLIENT_TOKEN,
     host: process.env.HOST,
     port: process.env.PORT,
-    allowedHosts: resolveAllowedHosts(process.env.GEV_ALLOWED_HOSTS),
+    allowedHosts: resolveAllowedHosts(
+      [process.env.GEV_ALLOWED_HOSTS, site && new URL(site).hostname]
+        .filter(Boolean)
+        .join(),
+    ),
     command,
   });
 }

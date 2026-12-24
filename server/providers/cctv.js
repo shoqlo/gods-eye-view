@@ -1,3 +1,4 @@
+import { createSharedFrames } from './cctv/shared-frames.js';
 import { createCctvCatalog } from './cctv/catalog.js';
 import { normalizeFeedType, isVideoFeedType } from './cctv/normalize.js';
 import {
@@ -148,6 +149,8 @@ export function cctvProxy({ sourceRoot = process.cwd() } = {}) {
       return null;
     }
   };
+
+  const sharedFrame = createSharedFrames();
 
   const installMiddleware = (server) => {
     server.httpServer?.on('close', () => {
@@ -538,10 +541,13 @@ export function cctvProxy({ sourceRoot = process.cwd() } = {}) {
             ? source?.url
             : '');
 
-        const upstreamImage =
-          source?.sourceKind === 'txdot-its'
-            ? await fetchTxdotSnapshot(upstreamCandidate)
-            : await fetchCctvImageFromUpstream(upstreamCandidate);
+        const upstreamImage = upstreamCandidate
+          ? await sharedFrame(upstreamCandidate, () =>
+              source?.sourceKind === 'txdot-its'
+                ? fetchTxdotSnapshot(upstreamCandidate)
+                : fetchCctvImageFromUpstream(upstreamCandidate),
+            )
+          : null;
         if (upstreamImage?.ok) {
           setHealth(cameraId, {
             status: 'ok',

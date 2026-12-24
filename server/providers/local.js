@@ -30,6 +30,7 @@ import { firePerimetersProxy } from './firePerimeters.js';
 import { fireRiskProxy } from './fireRisk.js';
 import { fireWatchProxy } from './fireWatch.js';
 import { fireAlertsProxy } from './fireAlerts.js';
+import { townSearchProxy } from './townSearch.js';
 import { fireCamerasProxy } from './fireCameras.js';
 import { wildfirePage } from './wildfirePage.js';
 import { gnssIntegrityProxy } from './gnssIntegrity.js';
@@ -89,6 +90,7 @@ function localProviderPlugins({
     fireWatchProxy(),
     fireAlertsProxy(),
     fireCamerasProxy(),
+    townSearchProxy(),
     wildfirePage(),
     gnssIntegrityProxy(),
     ghostMapsProxy(),

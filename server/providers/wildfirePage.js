@@ -19,13 +19,17 @@
  *
  * What the page reads: `/api/fire-watch` (fires worldwide), `/api/fire-risk`
  * (the ranked US list), `/api/fire-alerts` (official incidents),
- * `/api/fire-cameras` (cameras in reach), `/api/fire-weather` and
- * `/api/geocode` (the place check), and, in the reader's browser, NASA GIBS
- * satellite frames and ALERTCalifornia camera frames for the location view.
- * On the hosted stack all of it sits behind the login (`deploy/Caddyfile`).
+ * `/api/fire-cameras` (cameras in reach), `/api/towns` and
+ * `/api/fire-weather` (a place and its fire weather), and, in the reader's
+ * browser, NASA GIBS satellite frames and ALERTCalifornia camera frames for the
+ * location view. On a hosted server all of it sits behind the sign-in gate
+ * (`server/accounts/gate.js`).
  */
 
 import { readFileSync } from 'node:fs';
+import { contactLink, escapeHtml } from '../accounts/pages.js';
+
+export { contactLink };
 
 const PAGE_PATH = '/wildfire';
 
@@ -71,6 +75,7 @@ const option = ([value, label]) => `<option value="${value}">${label}</option>`;
  * `textContent`, so no upstream string is ever parsed as markup.
  */
 const CONTACT_SLOT = '<!-- contact -->';
+const ACCOUNT_SLOT = '<!-- account -->';
 
 export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -98,6 +103,8 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
     --night: #4a90d9;
   }
   * { box-sizing: border-box; }
+  /* What a script hides stays hidden, whatever its class says about display. */
+  [hidden] { display: none !important; }
   body {
     margin: 0;
     padding: 1.25rem 1rem 3rem;
@@ -157,7 +164,6 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   .refine-count { color: var(--fire); font-weight: 600; }
   .refine-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .625rem .875rem; padding: 0 .875rem .25rem; }
   .refine-grid label { display: flex; flex-direction: column; gap: .2rem; font-size: .8125rem; color: var(--dim); }
-  .refine-grid label[hidden] { display: none; }
   .refine .note { padding: 0 .875rem .75rem; }
   .bar { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; margin: 1.25rem 0 .5rem; }
   .summary { margin: 0; font-weight: 600; }
@@ -266,7 +272,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   @media (max-width: 30rem) {
     body { padding: 1rem .75rem 2.5rem; }
-    .band { flex-basis: 4rem; }
+    .band { flex: 1 0 100%; }
     /* Compact goals so the list starts on the first screen. */
     .goal-grid { grid-template-columns: 1fr 1fr; gap: .375rem; }
     .goal { min-height: 0; padding: .5rem .625rem; }
@@ -288,8 +294,10 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
       <a href="#help">How to use</a>
       <a id="globe-home" href="/">3D map</a>
       <!-- contact -->
+      <!-- account -->
     </nav>
   </header>
+  <p id="signed-out" class="alert" role="alert" hidden>You are signed out. <a href="/login">Sign in again</a> to see new data.</p>
   <p class="status" id="status" role="status" aria-live="polite">Loading the live fire list&hellip;</p>
 
   <section aria-labelledby="goals-title">
@@ -298,7 +306,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
       <button type="button" class="goal" data-goal="world" aria-pressed="true"><span class="goal-title">Live fires worldwide</span><span class="goal-hint">Everything satellites see burning now, most powerful first</span><span class="goal-count" data-count="world"></span></button>
       <button type="button" class="goal" data-goal="growing" aria-pressed="false"><span class="goal-title">Growing now</span><span class="goal-hint">New, burning again, or clearly stronger than yesterday</span><span class="goal-count" data-count="growing"></span></button>
       <button type="button" class="goal" data-goal="cameras" aria-pressed="false"><span class="goal-title">Watch live</span><span class="goal-hint">Fires with a live public camera in reach</span><span class="goal-count" data-count="cameras"></span></button>
-      <button type="button" class="goal" data-goal="near" aria-pressed="false"><span class="goal-title">Near a place</span><span class="goal-hint">A town, an address or coordinates, with its fire weather</span><span class="goal-count" data-count="near"></span></button>
+      <button type="button" class="goal" data-goal="near" aria-pressed="false"><span class="goal-title">Near a place</span><span class="goal-hint">A town or coordinates, with its fire weather</span><span class="goal-count" data-count="near"></span></button>
       <button type="button" class="goal" data-goal="attention" aria-pressed="false"><span class="goal-title">US incidents by risk</span><span class="goal-hint">Official US fires, ranked by how much attention they need</span><span class="goal-count" data-count="attention"></span></button>
       <button type="button" class="goal" data-goal="assets" aria-pressed="false"><span class="goal-title">Near infrastructure</span><span class="goal-hint">US fires with a datacenter or dam within 25 km, or downwind</span><span class="goal-count" data-count="assets"></span></button>
       <button type="button" class="goal" data-goal="watched" aria-pressed="false"><span class="goal-title">My watchlist</span><span class="goal-hint">Fires you follow, with what changed since you last looked</span><span class="goal-count" data-count="watched"></span></button>
@@ -308,7 +316,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   <section class="panel" id="place-panel" aria-labelledby="place-title" hidden>
     <h2 id="place-title">Which place?</h2>
     <form id="place-form" class="place-form" role="search">
-      <label for="place-input">A town, an address, or coordinates as latitude, longitude</label>
+      <label for="place-input">A town, or coordinates as latitude, longitude</label>
       <div class="place-row">
         <input id="place-input" type="search" autocomplete="off" maxlength="120" placeholder="e.g. Redding, CA   or   40.59, -122.39" />
         <button type="submit" class="primary">Find</button>
@@ -462,13 +470,14 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
         <li>Wind for the score: NOAA GFS, public domain.</li>
         <li>Infrastructure: OpenStreetMap contributors (ODbL 1.0).</li>
         <li>Fire weather for a place: Open-Meteo (CC BY 4.0).</li>
-        <li>Place search: OpenStreetMap Nominatim.</li>
+        <li>Place search: GeoNames (geonames.org, CC BY 4.0), every town with more than 500 people.</li>
         <li>Location view: NASA GIBS satellite frames and ALERTCalifornia cameras (UC San Diego), loaded directly by your browser.</li>
       </ul>
     </div></details>
 
     <details><summary>Your login and what is recorded</summary><div>
-      <p>Your login is yours alone; please do not share it. To keep the service secure, the server records each request with your user name, your network address and the time, and deletes those records after 30 days. Places you search for are sent to OpenStreetMap's search and Open-Meteo's forecast service without your name. When you open a camera or a satellite view, your browser loads the picture directly from its publisher. There is no advertising or tracking.</p>
+      <p>Your login is yours alone; please do not share it. Click your name at the top to change how you sign in, to sign out everywhere, or to create a key that lets a script download the data.</p>
+      <p>To keep the service secure, the server records when each login signs in and from which network address, and deletes those records after 30 days. It does not record what you look at. The names of places you search for stay on this server. To give you the fire weather, it asks Open-Meteo's forecast service about the position, without your name. When you open a satellite view or a camera in California, your browser loads the picture directly from its publisher, who can see your network address. There is no advertising or tracking.</p>
     </div></details>
   </section>
 
@@ -498,19 +507,9 @@ const SCRIPT_HEADERS = Object.freeze({
   'X-Content-Type-Options': 'nosniff',
 });
 
-/**
- * The "Report a problem" link, from `WILDFIRE_CONTACT`: an email address or an
- * https address. Anything else is left out rather than half trusted.
- */
-export function contactLink(value) {
-  const text = String(value ?? '').trim();
-  const href = /^[^\s@<>"'&?]+@[^\s@<>"'&?]+\.[a-z]{2,}$/i.test(text)
-    ? `mailto:${text}?subject=Wildfire%20Watch`
-    : /^https:\/\/[^\s<>"']+$/i.test(text)
-      ? text.replaceAll('&', '&amp;')
-      : '';
-  return href ? `<a href="${href}">Report a problem</a>` : '';
-}
+/** Who is signed in. Only a hosted server has logins (`server/accounts`). */
+const accountLinks = ({ name, admin }) =>
+  `${admin ? '<a href="/people">People</a>\n      ' : ''}<a href="/account">Your login (${escapeHtml(name)})</a>`;
 
 /** The page and its two scripts, on the dev and preview servers alike. */
 export function wildfirePage({
@@ -520,6 +519,8 @@ export function wildfirePage({
   const html = WILDFIRE_PAGE_HTML.replace(CONTACT_SLOT, () =>
     contactLink(contact),
   );
+  const pageFor = (account) =>
+    html.replace(ACCOUNT_SLOT, () => (account ? accountLinks(account) : ''));
   const scripts = Object.fromEntries(
     Object.entries(SCRIPTS).map(([path, url]) => [path, readScript(url)]),
   );
@@ -539,7 +540,7 @@ export function wildfirePage({
     const head = req.method === 'HEAD';
     if (path === '/' || path === '') {
       res.writeHead(200, PAGE_HEADERS);
-      res.end(head ? undefined : html);
+      res.end(head ? undefined : pageFor(req.account));
       return;
     }
     if (Object.hasOwn(scripts, path)) {
