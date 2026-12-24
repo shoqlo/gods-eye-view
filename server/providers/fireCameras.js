@@ -213,12 +213,12 @@ export function createFireCameras({
       take('roadside', async () => mapRoadside(await readCatalog())),
     ])
       .then(() => {
-        index = indexCameras([
-          ...networks.lookouts.list,
-          ...networks.roadside.list,
-        ]);
-        version += 1;
         loadedAt = now();
+        const all = [...networks.lookouts.list, ...networks.roadside.list];
+        // No list could be read: "not known" is not the same as "none".
+        if (!all.length) return;
+        index = indexCameras(all);
+        version += 1;
       })
       .finally(() => {
         loading = null;
@@ -226,9 +226,12 @@ export function createFireCameras({
     return loading;
   }
 
-  /** Start a refresh when due; answers never wait for it after the first. */
+  /**
+   * Start a refresh when due. Returns the one under way, or null; answers to
+   * people never wait for it after the first.
+   */
   function keepFresh() {
-    if (now() - loadedAt > REFRESH_MS) refresh();
+    return now() - loadedAt > REFRESH_MS ? refresh() : loading;
   }
 
   return {
@@ -243,9 +246,9 @@ export function createFireCameras({
       return index ? index.near(point).length : null;
     },
     async near(point) {
-      if (!index) await refresh();
+      if (loadedAt === -Infinity) await refresh();
       else keepFresh();
-      return index.near(point);
+      return index?.near(point) ?? [];
     },
     networks: () =>
       Object.fromEntries(

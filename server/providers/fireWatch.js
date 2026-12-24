@@ -58,6 +58,8 @@ const DEFAULT_LIMIT = 300;
 const MAX_LIMIT = 1000;
 /** How often to look for newer detections, whether or not anyone is asking. */
 const KEEP_WARM_MS = 5 * 60_000;
+/** How long the table of a day waits for a source that does not answer. */
+const TABLE_PATIENCE_MS = 3 * 60 * 60_000;
 /** Labelling this many places takes a few tens of milliseconds. */
 const LABEL_BATCH = 400;
 
@@ -233,21 +235,48 @@ export function fireWatchProxy({
   }
   const cameraCount = (area) => cameraCounts.byId.get(area.id) ?? null;
 
-  /** The fire weather over every area, again when either of the two is new. */
-  let rated = { build: null, version: null };
-  async function rateWeather() {
-    const build = built;
-    const { version } = weather;
-    if (!build || (rated.build === build && rated.version === version)) return;
-    rated = { build, version };
-    for (let i = 0; i < build.areas.length; i += 1) {
-      const area = build.areas[i];
-      const ahead = weather.at(area.centroid.lat, area.centroid.lon);
-      area.weather = ahead && { danger: ahead.danger, ...ahead.trend };
-      if (i % LABEL_BATCH === LABEL_BATCH - 1) await breathe();
+  /**
+   * The fire weather over every area, again when a new forecast is in. Resolves
+   * when it is there, also for whoever asks while it is being worked out.
+   */
+  async function rateWeather(build = built) {
+    // Again if a newer forecast came in meanwhile.
+    while (build && build.rating?.version !== weather.version) {
+      build.rating = {
+        version: weather.version,
+        done: rate(build).catch((error) =>
+          console.warn('[fire-watch] no weather:', error?.message),
+        ),
+      };
+      await build.rating.done;
     }
+    await build?.rating.done;
   }
-  const followWeather = () => weather.refresh().then(rateWeather);
+
+  /**
+   * Every area gets its weather at the same moment. Otherwise a download, or
+   * the table of the day, could catch the list half done.
+   */
+  async function rate(build) {
+    const { version } = weather;
+    const { run } = weather.about;
+    const ahead = [];
+    for (const { centroid } of build.areas) {
+      ahead.push(weather.at(centroid.lat, centroid.lon));
+      if (ahead.length % LABEL_BATCH === 0) await breathe();
+    }
+    // Partly from one forecast and partly from the next: leave it to that one.
+    if (weather.version !== version) return;
+    build.weatherRun = run;
+    build.areas.forEach((area, i) => {
+      area.weather = ahead[i] && {
+        danger: ahead[i].danger,
+        ...ahead[i].trend,
+      };
+    });
+  }
+
+  const followWeather = () => weather.refresh().then(() => rateWeather());
 
   /** Rows of `selectAreas` as a CSV file that says when and how it was made. */
   function tableOf(rows, data) {
@@ -260,29 +289,38 @@ export function fireWatchProxy({
         generatedAt: data.generatedAt,
         dataTime: data.asOf,
         version: AREA_VERSION,
-        weatherRun: weather.about.run,
+        weatherRun: data.weatherRun,
       },
     );
     // The byte-order mark makes spreadsheet programs read it as UTF-8.
     return `\ufeff${table}`;
   }
 
+  /** The day whose table is due, and since when it has been. */
+  let due = { day: null, since: 0 };
+
   /** The first complete list of a new day (UTC) goes into the archive. */
   async function keepToday() {
     const data = built;
     // Half a week of history, or yesterday's detections, would mislead.
     if (!data?.seeded || data.source.stale) return false;
-    // Late weather and camera lists are worth waiting for, until noon. After a
-    // start both take up to a minute, and their columns would stay empty.
-    const morning = new Date(now()).getUTCHours() < 12;
-    if (morning && !(weather.version && cameras.version)) return false;
+    const day = isoDay(data.generatedAt);
+    if ((await archive.days()).includes(day)) return false;
+    if (due.day !== day) due = { day, since: now() };
+    await rateWeather(data);
+    // A newer list came while that was worked out: the next round takes it.
+    if (built !== data) return false;
+    // Weather and camera lists take up to a minute after a start. The table is
+    // written once, so a column that is empty now stays empty for good. A
+    // source that is down all night must not cost the whole day, though.
+    const whole = weather.version && cameras.version;
+    if (!whole && now() - due.since < TABLE_PATIENCE_MS) return false;
     countCameras();
-    return archive.keep(isoDay(data.generatedAt), () =>
-      tableOf(
-        selectAreas(data.areas, parseFireWatchQuery('quiet=1&permanent=1')),
-        data,
-      ),
+    const table = tableOf(
+      selectAreas(data.areas, parseFireWatchQuery('quiet=1&permanent=1')),
+      data,
     );
+    return archive.keep(day, () => table);
   }
 
   /** Everything about an area but its drawing points and internal keys. */
@@ -326,7 +364,7 @@ export function fireWatchProxy({
     }
     const fires = areas.filter((area) => area.kind === 'fire');
     const byStatus = statusCounts(fires);
-    built = {
+    const next = {
       at: entry.at,
       seeded: history.complete(),
       generatedAt: at,
@@ -350,7 +388,8 @@ export function fireWatchProxy({
         historyFrom: span?.first ?? null,
       },
     };
-    await rateWeather();
+    await rateWeather(next);
+    built = next;
     if (idFile)
       await fsp
         .mkdir(cacheDir, { recursive: true })
@@ -506,14 +545,15 @@ export function fireWatchProxy({
     let timer = null;
     server.httpServer.once('listening', () => {
       const stayFresh = () => {
+        const cameraLists = cameras.keepFresh();
         // One after the other: both need a lot of memory while they load.
         refresh()
           .then(followWeather)
+          .then(() => cameraLists)
           .then(keepToday)
           .catch((error) =>
             console.warn('[fire-watch] not fresh:', error?.message),
           );
-        cameras.keepFresh();
       };
       stayFresh();
       timer = setInterval(stayFresh, keepWarmMs);

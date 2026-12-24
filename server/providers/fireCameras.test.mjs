@@ -164,4 +164,8 @@ test('bad requests and a total failure are said plainly', async () => {
   const answer = await call(dead, '/?lat=1&lon=1');
   assert.equal(answer.status, 502);
   assert.equal(answer.json.error, 'camera_lists_unavailable');
+  // "Not known" is not "none", and nobody waits for the dead lists again.
+  assert.equal(dead.version, null);
+  assert.equal(dead.count(FIRE), null);
+  assert.equal(dead.keepFresh(), null);
 });
