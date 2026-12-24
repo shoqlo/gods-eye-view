@@ -3,6 +3,12 @@
 A proposal, not a commitment. Every number here is an assumption to be tested;
 the mechanics are the part that has to be right first.
 
+**Where this stands on 24 December 2026: nothing may be charged for yet.** Three
+reasons, any one of which is enough: sources that forbid commercial use are still in
+the site (see *Sources to remove or license*), the US score has never been compared
+with an outcome (`VALIDATION.md`), and there is no customer who asked. Research use
+without payment is what the site is ready for.
+
 ## The product
 
 Three things can be sold from one index, in increasing order of effort:
@@ -61,28 +67,52 @@ statement in the buyer's language — *ranking, not forecast; not life-safety*.
 
 ## What has to be true before charging
 
-1. **Population exposure.** Selling "risk" while scoring only datacenters and dams
+1. **Validation.** The score's weights are judgement. An insurer's first question
+   will be how it did on past fires, and today the answer is that nobody has looked.
+   The US incident archive has final sizes and costs to test it against. Fire weather
+   and trends are tested, and neither foretells a fire: do not sell them as if they
+   did.
+2. **Population exposure.** Selling "risk" while scoring only datacenters and dams
    is a credibility problem, not a product gap. A census pack with population per
    tract, weighted by distance and downwind position, is the first build.
-2. **History.** A single score is a data point; a trend is a product. Needs a
-   store and a scheduler, and it is what makes alerts meaningful.
-3. **Alerting.** "Tell me when a watched area crosses ELEVATED" is the feature
+3. **History.** A single score is a data point; a trend is a product. A hosted
+   server now keeps one table of every fire area a day. It cannot be made for days
+   that are past, so its value grows from the day the server starts, not from the day
+   somebody pays.
+4. **Alerting.** "Tell me when a watched area crosses ELEVATED" is the feature
    people pay for; the panel's local watchlist is the seed of it, not the thing.
-4. **Licensing review.** The bundled asset packs are ODbL 1.0: attribution is
-   required and share-alike applies to derived databases. Incident data (WFIGS)
-   and wind (GFS) are public domain. Attribution is already shown in the panel's
-   evidence line; a commercial report needs the same in its footer, and the
-   share-alike question needs a lawyer's answer before any derived database is
-   sold.
-5. **Liability framing.** The product must not read as an evacuation or
+5. **Licensing review.** See the table below. The bundled asset packs are ODbL 1.0:
+   attribution is required and share-alike applies to derived databases. A commercial
+   report needs the credit in its footer, and the share-alike question needs a
+   lawyer's answer before any derived database is sold.
+6. **Liability framing.** The product must not read as an evacuation or
    life-safety tool. That language is already in the panel and in
    `limitations[]`; contracts need it too.
-6. **A native translation review** for any non-English release.
+7. **A native translation review** for any non-English release.
+
+### Sources to remove or license
+
+What the wildfire pages themselves use:
+
+| Source | Used for | Commercial use |
+| --- | --- | --- |
+| NASA FIRMS and GIBS, NOAA GFS, NIFC, Natural Earth | Fires, pictures, weather, US incidents, names | Yes, public domain |
+| GeoNames, NSW Rural Fire Service, Live Traffic NSW | Place search, alerts, cameras | Yes, with credit (CC BY 4.0) |
+| OpenStreetMap | Datacenters and dams | Yes, with credit and share-alike |
+| **ALERTCalifornia** | Fire cameras | **No.** Ask UC San Diego |
+| **Open-Meteo** (free service) | Stand-in when NOAA fails | **No.** Pay for a key or switch it off |
+| Other camera operators | Road cameras | Differs; read each entry in `DATA_SOURCES.md` |
+
+The globe carries more: **OpenSky, TeleGeography cables, the Bhote Koshi pack, Google
+News and Cesium ion's free plan** do not allow it or need an agreement. The simplest
+commercial version leaves the globe's other layers out. The map tiles and Photon
+search are run by others for light use; a site with many visitors should pay for its
+own.
 
 ## Costs
 
-- No upstream API keys or fees: every feed is public and already ingested.
-- Hosting is the main line item: a tile-and-globe app plus a scheduled scorer.
+- No upstream API keys or fees for research use: every feed is public.
+- Hosting is one server with 4 GB of memory.
 - The real cost is data curation — population, verified infrastructure, and the
   QA that makes a number defensible.
 

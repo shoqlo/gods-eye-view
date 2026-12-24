@@ -272,8 +272,10 @@ export function fireWatchProxy({
     const data = built;
     // Half a week of history, or yesterday's detections, would mislead.
     if (!data?.seeded || data.source.stale) return false;
-    // Late weather is worth waiting for, until noon.
-    if (!weather.version && new Date(now()).getUTCHours() < 12) return false;
+    // Late weather and camera lists are worth waiting for, until noon. After a
+    // start both take up to a minute, and their columns would stay empty.
+    const morning = new Date(now()).getUTCHours() < 12;
+    if (morning && !(weather.version && cameras.version)) return false;
     countCameras();
     return archive.keep(isoDay(data.generatedAt), () =>
       tableOf(

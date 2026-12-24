@@ -250,7 +250,7 @@ export function guidePage({
       <tr><td>Sources that do not change (gas flares, volcanoes)</td><td>Called “no clear change” 86 to 89% of the time.</td></tr>
       <tr><td>The same data read at another hour of the day</td><td>None of 8,212 statuses changed.</td></tr>
       <tr><td>What fires of 5 MW or more did the next day</td><td>After growing, 26% burned harder still; after any status, 29%. After easing, 58% did. Fires swing back towards their average, so a status is no forecast.</td></tr>
-      <tr><td>Fire weather against 2,399 weather stations, 8 dates in 2025</td><td>Same class 61% of the time, at most one class off 96%. When it said rising, the station's index rose 78% of the time, but by less: 36% where we show 64%.</td></tr>
+      <tr><td>Fire weather against 2,399 weather stations, 8 dates in 2025</td><td>Same class 57% of the time, at most one class off 95%. When it said Very high or Extreme, half the stations had that too and 87% had High or above. When it said rising, the station's index rose 78% of the time, but by less: 36% where we show 64%.</td></tr>
       <tr><td>Fire weather as a warning, 26,715 next-day comparisons</td><td>No. Fires burned harder the next day 30% of the time when fire weather was rising, 33% when it was steady, 28% when it was falling.</td></tr>
     </table></div>
     <h3>What these tests cannot show</h3>

@@ -26,13 +26,7 @@
  * season; and nothing here compares with ground reports.
  */
 
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
-import {
-  CsvReader,
-  DetectionLog,
-  SATELLITES,
-} from '../../src/wildfire/detections.js';
+import { SATELLITES } from '../../src/wildfire/detections.js';
 import {
   CELL_DEG,
   Coverage,
@@ -42,60 +36,25 @@ import {
   roundOf,
   roundPower,
 } from '../../src/wildfire/areas.js';
+import {
+  MODIS_FILE,
+  VIIRS_FILES,
+  loadWeek,
+  median,
+  percent,
+} from './validation.mjs';
 
-const BASE = 'https://firms.modaps.eosdis.nasa.gov/data/active_fire/';
-const FILES = [
-  'noaa-20-viirs-c2/csv/J1_VIIRS_C2_Global_7d.csv',
-  'noaa-21-viirs-c2/csv/J2_VIIRS_C2_Global_7d.csv',
-  'suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2_Global_7d.csv',
-  'modis-c6.1/csv/MODIS_C6_1_Global_7d.csv',
-];
 /** NASA delivers global detections about three hours after the pass. */
 const LATENCY_MS = 3 * HOUR_MS;
 const DAY_MS = 24 * HOUR_MS;
 
-async function load(folder) {
-  const log = new DetectionLog(1 << 20);
-  for (const file of FILES) {
-    const reader = new CsvReader(log);
-    try {
-      if (folder)
-        reader.write(
-          await readFile(path.join(folder, path.basename(file)), 'utf8'),
-        );
-      else {
-        const response = await fetch(BASE + file, {
-          signal: AbortSignal.timeout(180_000),
-        });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const decoder = new TextDecoder();
-        for await (const chunk of response.body)
-          reader.write(decoder.decode(chunk, { stream: true }));
-      }
-      reader.end();
-      console.log(
-        `  ${path.basename(file)}: ${reader.rows.toLocaleString('en-US')} detections`,
-      );
-    } catch (error) {
-      console.log(`  ${path.basename(file)}: not used (${error.message})`);
-    }
-  }
-  return log;
-}
-
-const median = (values) => {
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted.length ? sorted[Math.floor(sorted.length / 2)] : NaN;
-};
-const percent = (part, whole) =>
-  whole ? `${Math.round((part / whole) * 100)}%` : 'n/a';
 const change = (log2) =>
   `${2 ** log2 >= 1 ? '+' : '−'}${Math.abs(Math.round((2 ** log2 - 1) * 100))}%`;
 const readings = (area) => area.detections + area.detectionsPrev;
 const named = (area) => area.status === 'growing' || area.status === 'easing';
 
 console.log('Reading seven days of NASA FIRMS detections');
-const log = await load(process.argv[2]);
+const log = await loadWeek(process.argv[2], [...VIIRS_FILES, MODIS_FILE]);
 if (!log.size) {
   console.error('No detections could be read.');
   process.exit(1);

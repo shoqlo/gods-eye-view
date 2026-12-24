@@ -1,149 +1,94 @@
-# Wildfire Watch — project brief
+# Wildfire Watch: project brief
 
-Wildfire Watch is a wildfire research and live-monitoring surface built on top of
-God's Eye View. It answers one question that neither the public incident feed nor
-a general-purpose globe answers on its own: **of every fire burning right now,
-which ones deserve attention first, and why.**
+Wildfire Watch is a website, built on God's Eye View, for watching wildfires all over
+the world and for studying them. A person with a login opens it, sees where the Earth
+is burning, picks a fire, and learns in one place how it is changing, what the weather
+there will do, what the fire service says and whether a public camera can see it.
 
-The answer is a ranked index, not a map. Each row carries a 0–100 score, a band,
-the four component scores that produced it, plain-language reasons, and an
-explicit statement of what the record does *not* contain. Every row can be flown
-to, and the fire's outline and the wind field switch on so the number and the
-shape on the globe are the same object.
+| Read | For |
+| --- | --- |
+| This brief | What it is, what it is not, how it is put together |
+| `VALIDATION.md` | What was tested, and what the tests showed |
+| `DATA-AND-METHOD.md` | How every number is made |
+| `USER-GUIDE.md` | What a person with a login reads |
+| `/wildfire/guide` on the site | For researchers: columns, scripts, limits, how to cite |
+| `BUILD-PLAN.md` | What is built, what is next, what is left out |
+| `MONETISATION.md` | The commercial plan, and what must be true before charging |
+| `../../deploy/RUNBOOK.md` | How it is put on a server and kept running |
 
-`BUILD-PLAN.md` is the current plan and its status; read it first. This document is the scope. `DATA-AND-METHOD.md` is the arithmetic and the data
-provenance. `MONETISATION.md` is the commercial plan and what it requires.
-`USER-GUIDE.md` is what a person with a login reads. `../../deploy/RUNBOOK.md`
-is how it is put on a server.
+## Who it is for
 
-## What it is for
+1. **Researchers** who want worldwide fire areas with a documented method, as tables
+   they can load, and a table of every day that nobody edits afterwards.
+2. **People who watch**: volunteers, journalists, analysts with something near a fire.
+3. **Later, customers** who own things that burn. Not before `MONETISATION.md` allows it.
 
-1. **Research.** A reproducible, explainable ranking that can be published,
-   argued with and improved. The scoring engine is a pure function with no DOM,
-   no network and no clock reads, so a paper or a blog post can cite exact
-   numbers and a reader can re-run them.
-2. **Live watch.** A weekend operator can leave the panel open and see the
-   picture move as the incident feed updates, without reading a spreadsheet.
-3. **Risk-area product.** The same index is the input to per-area risk reports
-   and to an API, which is where the revenue sits.
+## What a person can do with it
+
+- See every place satellites saw burning, most powerful first, and filter by country,
+  power, change or name.
+- See for each fire whether it is new, growing, easing or quiet, with a week of history
+  and the range a percentage could really have.
+- See the fire weather over each fire for the next 24 hours, and at any place on land.
+- Watch the picture: live public cameras in reach, ten-minute satellite loops over the
+  Americas, Asia and Australia, daily satellite images, and the 3D globe.
+- Follow fires and be told on the page when they change.
+- Take the data along: CSV, a key for scripts, and past days.
 
 ## What it is not
 
-- Not a fire-spread forecast. Nothing here models where a fire will go next.
-- Not a life-safety product. It does not replace an evacuation order, and the
-  panel says so on every render.
-- Not a complete exposure model. It counts bundled datacenters and dams, not
-  homes, people, power or ecology.
+- **Not a forecast of fires.** We tested whether today's status or the fire weather says
+  what a fire does next. They do not (`VALIDATION.md`, sections 1 and 3). "Watch it about
+  to happen" was part of the original wish and cannot honestly be promised.
+- **Not a life-safety tool.** It never replaces an official warning.
+- **Not minute by minute.** Satellites pass about twice a day and data arrive three hours
+  later. Only cameras and the ten-minute loops are close to live, and most fires have no
+  camera near them.
+- **Not a climate record.** The live list knows one week.
+- **Not a measure of loss.** Nothing counts homes or people. The US score counts
+  datacenters and dams, and its weights are judgement.
 
-Those three sentences are in the panel copy and in the API's `limitations[]`
-array. They are load-bearing: the product's credibility depends on not being
-mistaken for any of them.
+## How it is put together
 
-## Where it sits
-
-| Layer | File | Owner of |
+| Part | Files | Does |
 | --- | --- | --- |
-| Scoring engine | `src/wildfire/risk.js` | The arithmetic, the bands, the reasons, the confidence |
-| Presentation helpers | `src/wildfire/display.js` | Formatting and translation of every number and label |
-| Search, filter, sort | `src/wildfire/filter.js` | The pure predicate and ordering behind the panel's controls |
-| API aggregator | `server/providers/fireRisk.js` | `/api/fire-risk`, caching, rate limits, payload shape |
-| Panel | `src/ui/fireWatch.js` | The rail panel, the filters, the watchlist, the fly-to |
-| Styling | `src/ui/styles/fire-watch.css` | Panel appearance, using the app's existing tokens |
+| Fire areas | `src/wildfire/detections.js`, `areas.js` | Groups detections, judges change. Pure functions |
+| Their server | `server/providers/firms.js`, `fireHistory.js`, `firePlaces.js`, `fireWatch.js` | Reads NASA, names places, answers `/api/fire-watch` |
+| Daily tables | `server/providers/fireArchive.js` | Keeps one table a day, never changed later |
+| Fire weather | `src/data/fireWeather.js`, `server/providers/fireWeatherGrid.js` | Reads NOAA's forecast for the whole world into memory |
+| US incidents | `src/wildfire/risk.js`, `incidentHeat.js`, `server/providers/fireRisk.js` | Scores official incidents, drops the old ones |
+| Cameras, alerts | `server/providers/fireCameras.js`, `fireAlerts.js` | Finds cameras in reach, reads NSW alerts |
+| The page | `server/providers/wildfirePage.js`, `src/wildfire/finderPage.js`, `finder.js` | `/wildfire`, one page without a framework |
+| The guide | `server/providers/wildfireGuide.js` | `/wildfire/guide`, written from the same lists as the files |
+| The globe | `src/ui/fireWatch.js`, `src/layers/`, `src/app/` | The original 3D map, opened on fires |
+| Logins | `server/accounts/` | People, invitations, sessions, keys for scripts |
+| Hosting | `deploy/` | One script, two containers |
 
-The engine and the aggregator are importable on their own. A future report
-generator or a public API does not need the globe, and does not need to
-duplicate a line of scoring code.
-
-## Data it reads
-
-Everything comes from feeds the application already ingests, so the product adds
-no new upstream dependency and no new API key:
-
-- **Incidents and perimeters** — NIFC WFIGS, through the app's own
-  `/api/fire-perimeters` cache.
-- **Wind** — NOAA GFS 10 m wind on a 1° grid, through `/api/wind`, sampled at
-  each incident's centroid.
-- **Exposure** — bundled OpenStreetMap-derived datacenter and dam packs
-  (ODbL 1.0, attribution shown in the panel's evidence line).
-
-`DATA-AND-METHOD.md` records the exact schema quirks and the gaps in the live
-feed that the engine has to survive.
-
-## What is built
-
-- 63 unit tests across the engine, the display helpers, the filter module and
-  the API aggregator.
-- A panel that leads the left rail (the rail keeps its first expanded panel, so
-  a list mounted further down was folded away on arrival), filters by band with
-  live counts per option, sorts by risk, size or recency, searches one field for
-  name, state or ID, keeps a local watchlist, refreshes every five minutes and
-  on tab focus, and flies the camera to an incident using the application's own
-  framing rules.
-- A guided first run — one-sentence intro card, live counts on every band, a
-  single CLEAR that resets every filter, and a "what the score means" disclosure
-  — because the difference between a usable index and a wall of numbers is
-  explanation, not features.
-- Copy translated into Spanish, Russian and Simplified Chinese, with the
-  catalogue kept in step by `npm run i18n`.
-- A public read-only view at `/wildfire`: the same ranking as a self-contained
-  page with search and a band filter, so the list can be shared without handing
-  out the console. `server/providers/wildfirePage.js`, exempted from the login by
-  a two-path matcher in `deploy/Caddyfile` and nothing more.
-- A per-fire location view on that page: nearest live ALERTCalifornia cameras,
-  the newest NASA satellite frame with the official perimeter drawn on it, a
-  false-colour layer, heat detections and a date stepper. Both imagery sources
-  are keyless and fetched by the reader's browser, so the server proxies none of
-  it and the public path list is unchanged.
-- A hosted deployment: Docker Compose plus Caddy, TLS, one named login per
-  person, keys on the server, nothing but the edge published. See
-  `../../deploy/RUNBOOK.md`.
+Every number that carries a judgement is made by a pure function, without network and
+without a clock, so it can be checked and repeated.
 
 ## How it is delivered
 
-One shared instance on one server, reached at one domain. Caddy terminates TLS
-and holds a bcrypt hash per person, so visiting the site asks for a username and
-password before a single byte of the application is served. The app itself has
-no accounts: everybody who logs in sees the same live data and the same map.
+One server at one address. Caddy does the encryption; the application itself asks for
+the login, before anything else is served. An administrator invites people from the
+**People** page with a link that works once.
 
-The consequences are worth stating, because they are design choices rather than
-gaps:
+- **The whole site is behind the login**, `/wildfire` included. An earlier version left
+  that page open to everybody.
+- **What is kept about people** is their name, a hash of the password, the day of their
+  last visit and thirty days of sign-ins. Nothing about what they look at.
+- **Watchlists stay in the browser.** They do not follow a person to another computer.
+- **No key is needed** for anything on the page: every source is public.
 
-- **Watchlists do not follow the person.** They live in the browser, so they are
-  private, and they are gone on another machine.
-- **One path is public.** `/wildfire` and `/api/fire-risk` answer without a
-  login, because a ranking nobody can link to is a ranking nobody argues with.
-  Every other path, including every other `/api` route, stays behind the login —
-  the public page is an exemption list of two, not a second site.
-- **Keys stay on the server.** Provider Settings is switched off on a hosted
-  instance, so no visitor can read or change a key. Spend is capped at the
-  provider (budget alerts and quotas), not in the app.
-- **Removing somebody is one line and a Caddy reload.** No reindexing, no data
-  migration, no session store to expire.
+The source code is public (the repository is a public fork). The data of a running site
+are not.
 
-Per-person data — saved views, shared watchlists, an API key of one's own —
-is what a real account system would buy, and it is deliberately deferred until
-there is a reason to pay for it. See `MONETISATION.md`.
+## Known limits
 
-## Known limits, stated plainly
-
-- **Reason text is English.** The engine emits reasons as data; the panel
-  translates labels and formatting, but the sentences in `reasons[]` are still
-  English until the engine carries message keys. A non-English reader gets a
-  translated frame around English evidence.
-- **Population is not scored.** The bundled counties pack has no population
-  field, so "exposure" means critical assets, not people. This is the single
-  biggest gap between the current index and a risk product a buyer would pay
-  for.
-- **Wind is coarse.** 1° GFS at 10 m cannot see a valley or a slope flow.
-- **Perimeters lag.** The published outline can be hours behind the fire front;
-  the engine degrades recency and flags the staleness rather than pretending.
-- **Translations need a native review** before any non-English release.
-
-## Next
-
-1. Population and built-environment exposure from a census pack, weighted by
-   distance and downwind position.
-2. Message keys in the engine so `reasons[]` translates.
-3. A per-area risk report generator that consumes the same JSON the panel does.
-4. Persistence: a database of scored history, so trend becomes a product
-   ("this area's index rose 18 points in six hours").
+- The reasons behind a US score are in English only, and so is the page. The globe is
+  translated, by machine.
+- Official alerts cover the United States and New South Wales.
+- Ten-minute satellite loops do not cover Europe and Africa.
+- The globe still carries the name God's Eye View.
+- Some layers of the globe use sources that do not allow commercial use
+  (`MONETISATION.md`).

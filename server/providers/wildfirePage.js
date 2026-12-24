@@ -421,7 +421,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
 
     <details><summary>Fire weather, official alerts and cameras</summary><div>
       <p><strong>Fire weather</strong> says how easily a fire could start and spread at a place in the next 24 hours, from humidity, temperature, wind and recent rain, and whether that is rising or falling against the last 24 hours, as a percentage. Every fire in the list has it, and <em>Near a place</em> gives it for anywhere on land. It comes from NOAA's worldwide forecast, with one value for each 28 km.</p>
-      <p><strong>How far to trust it.</strong> We compared it with 2,400 weather stations around the world on eight dates in 2025. Its class was the same as the station's 61% of the time and at most one class off 96% of the time. When it said Very high or Extreme, the station had High or above 8 times in 10.</p>
+      <p><strong>How far to trust it.</strong> We compared it with 2,400 weather stations around the world on eight dates in 2025. Its class was the same as the station's 57% of the time and at most one class off 95% of the time. When it said Very high or Extreme, the station had High or above in 87% of cases, but Very high or Extreme itself in only half.</p>
       <p>Trust the direction more than the percentage. When it said rising, the station's index did go up 78% of the time, but by less: typically 36% where this page would show 64%. A single canyon or ridge can also be far windier than the 28 km around it. If there is a weather station near the fire, its readings are better.</p>
       <p>It is weather, not a forecast of any fire. We followed the fires of five days in December 2026, 26,700 next-day comparisons: a fire burned harder the next day 30% of the time when its fire weather was rising, 33% when it was steady and 28% when it was falling. So use it to know the conditions, not to guess which fire will grow.</p>
       <p><strong>Official</strong> lines show what the responsible fire service publishes for a fire within 25 km: its warning level, type, status and size, with a link. Today this covers New South Wales (Rural Fire Service); US fires have their own list. Elsewhere, look for your local authority.</p>
@@ -484,8 +484,8 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
       <ul>
         <li>Live fires worldwide: NASA FIRMS active fire data (VIIRS and MODIS), public domain. We acknowledge the use of data from NASA's Fire Information for Resource Management System (FIRMS).</li>
         <li>Place names for fire areas: Natural Earth, public domain.</li>
-        <li>Cameras: ALERTCalifornia (UC San Diego), Live Traffic NSW (Transport for NSW), Caltrans and the other public operators named on each camera.</li>
-        <li>Official incidents in New South Wales: NSW Rural Fire Service.</li>
+        <li>Cameras: ALERTCalifornia | UC San Diego (free to share with this credit, not for commercial use), Live Traffic NSW (Transport for NSW), Caltrans and the other public operators named on each camera.</li>
+        <li>Official incidents in New South Wales: &copy; State of New South Wales (NSW Rural Fire Service), CC BY 4.0.</li>
         <li>US fires and perimeters: National Interagency Fire Center (WFIGS), public domain.</li>
         <li>Wind for the score: NOAA GFS, public domain.</li>
         <li>Infrastructure: OpenStreetMap contributors (ODbL 1.0).</li>

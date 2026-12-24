@@ -95,7 +95,8 @@ export function mapLookouts(body, now) {
       fovDeg: finite(props.fov) ? props.fov : null,
       lastFrameAt,
       frame: `${ALERT_FRAMES}${encodeURIComponent(stream)}/latest-frame.jpg`,
-      credit: '© ALERTCalifornia, UC San Diego',
+      // The line they ask for: alertcalifornia.org/images-and-video
+      credit: 'ALERTCalifornia | UC San Diego',
       reachKm: LOOKOUT_REACH_KM,
     });
   }

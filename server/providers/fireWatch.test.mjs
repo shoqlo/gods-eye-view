@@ -433,9 +433,14 @@ test('a list that would mislead later is not kept', async () => {
   const short = fires.filter(({ acqDate }) => acqDate >= '2026-12-18');
   assert.ok(short.length && short.length < fires.length);
   assert.equal(await kept({ entry: { ...good, fires: short } }), false, 'half a week');
-  // Weather that is late is waited for in the morning, not all day.
-  assert.equal(await kept({ weather: silent, now: NOW - 9 * HOUR }), false);
+  // Weather and cameras that are late are waited for in the morning, not all day.
+  const blind = { ...CAMERAS, version: null };
+  const morning = NOW - 9 * HOUR;
+  assert.equal(await kept({ now: morning }), true);
+  assert.equal(await kept({ weather: silent, now: morning }), false);
+  assert.equal(await kept({ cameras: blind, now: morning }), false);
   assert.equal(await kept({ weather: silent }), true);
+  assert.equal(await kept({ cameras: blind }), true);
 });
 
 test('unknown routes, writes and missing detections are refused cleanly', async () => {

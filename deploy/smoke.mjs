@@ -104,6 +104,10 @@ try {
     ])
       must((await ask(target)).status === 200, `${target} is missing`);
   });
+  await check('the guide for researchers', async () => {
+    const page = await (await ask('/wildfire/guide')).text();
+    must(page.includes(`${origin}/api/fire-watch`), 'its examples lead away');
+  });
   await check('the 3D map', async () => {
     const page = await (await ask('/')).text();
     const script = /src="(\/assets\/[^"]+\.js)"/.exec(page)?.[1];
@@ -161,7 +165,24 @@ try {
   await check(
     'fire weather',
     async () => {
-      await json('/api/fire-weather?latitude=40.5870&longitude=-122.3920');
+      const answer = await json(
+        '/api/fire-weather?latitude=40.5870&longitude=-122.3920',
+      );
+      return answer.run
+        ? `${answer.source}, forecast of ${answer.run.slice(0, 13)} h UTC`
+        : answer.source;
+    },
+    false,
+  );
+  await check(
+    'a table of every day',
+    async () => {
+      const { days } = await json('/api/fire-watch/archive');
+      must(
+        days.length > 0,
+        'none yet; the first comes minutes after the start',
+      );
+      return `${days.length} kept, the latest of ${days.toSorted().at(-1)}`;
     },
     false,
   );

@@ -35,6 +35,13 @@ sudo ./deploy/wildfire.sh check
 Do not invite anybody before every line says `ok`. A line that says `wait` is
 somebody else's service that did not answer; run the check again a little later.
 
+Then look at it yourself, on a computer and on a phone. Two things could not be seen
+where this was built, because the network there blocks them:
+
+- Open the **3D map** and zoom in on a town: is there a map under the fires?
+- Type a town into the **map's own search box**: does it fly there? (The search on the
+  fires page is a different one, and `check` covers it.)
+
 ## Invite people
 
 Sign in, open **People**, write their names (an email address works well), and
@@ -44,27 +51,34 @@ their own password. Nobody can see it, you included.
 A forgotten password is the same thing again: a new link for the same name.
 **Remove** ends a login at once, on every device.
 
+**For researchers**, point them to **For researchers** at the top of the page: what is
+measured, how far to trust it, every column, scripts, and how to cite it. Begin with
+three to five people, and ask each after a week: _what did you want to know that it
+could not tell you?_ Tell them plainly that nothing in it was compared with the ground
+yet (`docs/wildfire/VALIDATION.md`), and that this is the help you want from them.
+
 ## Day to day
 
-| What                        | Command (after `sudo ./deploy/wildfire.sh`) |
-| --------------------------- | ------------------------------------------- |
-| Is everything all right?    | `check`                                     |
-| Get the newest version      | `update`                                    |
-| That was a mistake          | `rollback`                                  |
-| Save the logins             | `backup`                                    |
-| Put them back               | `restore deploy/backups/logins-….tar.gz`    |
-| Who has a login             | `people`                                    |
-| You are locked out yourself | `invite YOUR-NAME --admin`                  |
-| What is it saying?          | `logs`                                      |
+| What                         | Command (after `sudo ./deploy/wildfire.sh`) |
+| ---------------------------- | ------------------------------------------- |
+| Is everything all right?     | `check`                                     |
+| Get the newest version       | `update`                                    |
+| That was a mistake           | `rollback`                                  |
+| Save logins and daily tables | `backup`                                    |
+| Put them back                | `restore deploy/backups/wildfire-….tar.gz`  |
+| Who has a login              | `people`                                    |
+| You are locked out yourself  | `invite YOUR-NAME --admin`                  |
+| What is it saying?           | `logs`                                      |
 
 `update` builds the new version while the old one keeps running, starts it on
 the side to see whether it can, and only then switches. People wait about three
 seconds and stay signed in. If the new version does not start, nothing changes.
 
-**Back up** after inviting people, and keep a copy off the server. The logins
-are the only thing that cannot be fetched again; the backup holds no passwords,
-only their hashes. Everything else (fires, cameras, weather) comes from the
-sources within a minute of starting.
+**Back up** after inviting people and then every week or so, and keep a copy off
+the server. Two things cannot be fetched again: the logins (the backup holds no
+passwords, only their hashes) and the table of every past day, which researchers
+build on. A year of tables is about 220 MB. Everything else (fires, cameras,
+weather) comes from the sources within a minute of starting.
 
 ## When something is wrong
 
@@ -73,8 +87,11 @@ sources within a minute of starting.
   443 must be open. Caddy keeps trying by itself; `logs` shows why it fails.
 - **"NASA is not answering."** The page shows the last good data and says how
   old it is. The server asks again every few minutes.
-- **No fire weather.** The free weather service allows 10,000 questions a day
-  per server. It comes back the next day.
+- **No fire weather.** It comes from NOAA's public files, about 65 MB at the
+  start. The server tries again every five minutes and keeps the last forecast for
+  up to 12 hours. `logs` says what failed.
+- **A day is missing from the tables.** The server was off that day, or had not yet
+  read a full week. A past day cannot be made again.
 - **Everybody is locked out.** `invite YOUR-NAME --admin` prints a new link.
 - **It says `people.json` cannot be read.** Then nobody can sign in, on
   purpose. `restore` a backup.
