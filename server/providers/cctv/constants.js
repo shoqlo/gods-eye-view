@@ -12,8 +12,11 @@ export const DEFAULT_AUSTIN_MAX_SOURCES = 250;
  * together can exceed it, so a default install may be thinned evenly here.
  */
 export const DEFAULT_CCTV_MAX_SOURCES = 4000;
-/** Hard upper bound for CCTV_MAX_SOURCES; also sizes the health map. */
-export const CCTV_MAX_SOURCES_CEILING = 5000;
+/** Hard upper bound for CCTV_MAX_SOURCES; also sizes the health map. High
+ * enough for every camera of the fire-prone networks (California, Washington,
+ * British Columbia and rural Texas alone publish about 7,700): each pack drops
+ * the cameras farthest from a city first, which is where wildfires are. */
+export const CCTV_MAX_SOURCES_CEILING = 12000;
 /** Reference point for Austin camera prioritization (Congress & 6th). */
 export const AUSTIN_DOWNTOWN = { lat: 30.2672, lon: -97.7431 };
 /** Caltrans CCTV: one JSON feed per district, identical schema statewide. */

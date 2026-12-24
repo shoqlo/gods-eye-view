@@ -28,7 +28,7 @@ export const LOOKOUT_REACH_KM = 60;
 export const ROADSIDE_REACH_KM = 25;
 const MAX_REACH_KM = Math.max(LOOKOUT_REACH_KM, ROADSIDE_REACH_KM);
 
-const REFRESH_MS = 10 * 60_000;
+const REFRESH_MS = 5 * 60_000;
 /** A lookout that has sent nothing for this long is treated as off. */
 const OFFLINE_MS = 60 * 60_000;
 /** Added to half the field of view: smoke is wider than its source. */

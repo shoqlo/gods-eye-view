@@ -1,0 +1,71 @@
+# Wildfire Watch on a server of its own: the app, and Caddy in front for HTTPS.
+# `deploy/wildfire.sh` drives this; the settings are in deploy/.env.
+name: wildfire-watch
+
+services:
+  app:
+    image: wildfire-watch:${WILDFIRE_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      WILDFIRE_ORIGIN: https://${DOMAIN:?set DOMAIN in deploy/.env}
+      WILDFIRE_ADMIN: ${WILDFIRE_ADMIN:-admin}
+      WILDFIRE_CONTACT: ${WILDFIRE_CONTACT:-}
+      NODE_OPTIONS: --max-old-space-size=${WILDFIRE_HEAP_MB:-1024}
+    volumes:
+      - data:/data
+    # Reachable from Caddy only: no port of the server leads here.
+    expose:
+      - '4173'
+    networks:
+      - web
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${WILDFIRE_MEMORY:-2g}
+    pids_limit: 256
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+  caddy:
+    image: caddy:2.11-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN}
+      TLS: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # The certificates. Lost, Caddy asks for new ones.
+      - certificates:/data
+      - caddy_config:/config
+    networks:
+      web:
+        # Inside, the public name leads here too, so `check` tests the site
+        # exactly as people reach it.
+        aliases:
+          - ${DOMAIN}
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
+networks:
+  web:
+
+volumes:
+  data:
+  certificates:
+  caddy_config:

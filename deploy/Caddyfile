@@ -1,48 +1,28 @@
-# Hosted God's Eye View.
-#
-#   DOMAIN, ACME_EMAIL and APP_UPSTREAM come from the environment
-#   (deploy/.env for compose; see RUNBOOK.md for a local run).
-#
-# Caddy obtains and renews the certificate for DOMAIN on its own, so the name
-# must resolve to this server and ports 80 and 443 must be reachable.
+# HTTPS for Wildfire Watch, and nothing else: the logins are in the app
+# (server/accounts/gate.js). Caddy gets and renews the certificate by itself,
+# so DOMAIN must lead to this server and ports 80 and 443 must be open.
 {
-	email {$ACME_EMAIL}
-	# Do not volunteer the server version.
 	servers {
 		strict_sni_host on
 	}
 }
 
 {$DOMAIN} {
-	encode zstd gzip
+	# An email address for the certificate authority, or "internal" for a
+	# certificate of Caddy's own (a rehearsal: browsers will warn).
+	tls {$TLS}
 
-	header {
-		# The console runs its own scripts from this origin only.
-		X-Content-Type-Options nosniff
-		X-Frame-Options SAMEORIGIN
-		Referrer-Policy strict-origin-when-cross-origin
-		# Imagery and geolocation stay with this site; nothing else is granted.
-		Permissions-Policy "geolocation=(self), camera=(), microphone=(self)"
-		-Server
+	encode zstd gzip
+	header -Server
+
+	# Nothing here takes uploads.
+	request_body {
+		max_size 1MB
 	}
 
-	# Every path, including the Wildfire Watch finder at /wildfire, needs a
-	# login. To publish the finder without one, paste the block from
-	# public-page.caddyfile.example here and reload Caddy (RUNBOOK.md, 5b).
-
-	# One password per person, in users.caddyfile. Adding or
-	# removing somebody is a line in that file plus a reload: no restart of the
-	# app, no data migration, and nothing for the person to install.
-	handle {
-		basic_auth {
-			# Relative to this file: the container mounts both into /etc/caddy,
-			# and a local run finds them side by side in deploy/.
-			import users.caddyfile
-		}
-		reverse_proxy {$APP_UPSTREAM} {
-			# Keep the public Host: the app checks it against GEV_ALLOWED_HOSTS.
-			header_up Host {host}
-			header_up X-Real-IP {remote_host}
-		}
+	reverse_proxy app:4173 {
+		# During an update visitors wait a moment instead of seeing an error.
+		lb_try_duration 60s
+		lb_try_interval 500ms
 	}
 }

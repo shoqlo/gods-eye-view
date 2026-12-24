@@ -4,8 +4,8 @@
  * Every viewer's page asks for a camera's picture again and again. Without this
  * each of those requests went on to the road agency that runs the camera, so
  * thirty people watching one fire cost it thirty times the traffic. Requests
- * for the same picture within a few seconds now share one answer, a failure
- * included.
+ * for the same picture within a few seconds now share one answer. A failure is
+ * shared only by those already waiting for it: the camera may be back.
  *
  * @template T
  * @param {{ ttlMs?: number, limit?: number, now?: () => number }} [options]
@@ -23,11 +23,14 @@ export function createSharedFrames({
     // An answer still on its way is shared for as long as it takes.
     if (known && (!known.at || now() - known.at < ttlMs)) return known.answer;
     const entry = { at: 0, answer: null };
-    entry.answer = load().finally(() => {
+    entry.answer = load().then((picture) => {
       entry.at = now();
+      if (!picture) held.delete(url);
       for (const [key, { at }] of held)
         if (at && now() - at >= ttlMs) held.delete(key);
+      return picture;
     });
+    entry.answer.catch(() => held.delete(url));
     held.delete(url);
     held.set(url, entry);
     if (held.size > limit) held.delete(held.keys().next().value);

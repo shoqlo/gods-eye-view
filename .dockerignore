@@ -5,12 +5,14 @@ node_modules
 dist
 .env
 .env.*
+**/.env
 !.env.example
 **/ENVIRONMENT
 pinokio/ENVIRONMENT
 pinokio/.installed
 .gev-cache
 .wildfire
+deploy/backups
 .gev-logs
 qa-artifacts
 qa-shots

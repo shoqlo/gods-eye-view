@@ -33,16 +33,23 @@ test('cameras do not share with each other', async () => {
   assert.equal((await frame('b')).body, 'b 2');
 });
 
-test('a camera that does not answer is not asked again by everybody', async () => {
+test('a failure is shared by those waiting for it, and not kept', async () => {
   const { raw } = setup();
   let tries = 0;
-  const load = async () => {
+  const dead = async () => {
     tries += 1;
     return null;
   };
-  await raw('dead', load);
-  assert.equal(await raw('dead', load), null);
+  assert.deepEqual(await Promise.all([raw('a', dead), raw('a', dead)]), [
+    null,
+    null,
+  ]);
   assert.equal(tries, 1);
+  const broken = async () => {
+    throw new Error('no route');
+  };
+  await assert.rejects(raw('a', broken), /no route/);
+  assert.deepEqual(await raw('a', async () => 'back again'), 'back again');
 });
 
 test('only so many pictures are held', async () => {

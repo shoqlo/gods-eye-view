@@ -344,6 +344,7 @@
       "server/providers/cctv/lithuania.js",
       "server/providers/cctv/taiwan.js",
       "server/providers/cctv/constants.js",
+      "server/providers/cctv/districts.js",
       "server/providers/cctv/media.js",
       "server/providers/cctv/normalize.js",
       "server/providers/cctv/range.js",

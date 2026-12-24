@@ -165,6 +165,7 @@ import {
   prioritizeSources,
   pinnedCameraUrl,
 } from './normalize.js';
+import { eachDistrict, markIncomplete } from './districts.js';
 import { directionToHeading } from '../../../src/data/directionText.js';
 import {
   readResponseBytesCapped,
@@ -294,18 +295,16 @@ export async function loadCaltransSourcesFromOpenData() {
     .filter((n) => Number.isInteger(n) && n >= 1 && n <= 12);
   if (!districts.length) return [];
 
-  const settled = await Promise.allSettled(
-    districts.map(async (district) => {
-      const resp = await fetch(CALTRANS_CCTV_URL(district), {
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(CCTV_SOURCE_FETCH_TIMEOUT_MS),
-      });
-      if (!resp.ok) throw new Error(`D${district} HTTP ${resp.status}`);
-      const payload = await resp.json();
-      const rows = Array.isArray(payload?.data) ? payload.data : [];
-      return { district, rows };
-    }),
-  );
+  const settled = await eachDistrict(districts, async (district) => {
+    const resp = await fetch(CALTRANS_CCTV_URL(district), {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(CCTV_SOURCE_FETCH_TIMEOUT_MS),
+    });
+    if (!resp.ok) throw new Error(`D${district} HTTP ${resp.status}`);
+    const payload = await resp.json();
+    const rows = Array.isArray(payload?.data) ? payload.data : [];
+    return { district, rows };
+  });
 
   const cameras = [];
   for (const result of settled) {
@@ -398,7 +397,7 @@ export async function loadCaltransSourcesFromOpenData() {
   console.log(
     `[CCTV] Loaded Caltrans camera sources: ${cameras.length} inService (using nearest ${prioritized.length})`,
   );
-  return prioritized;
+  return markIncomplete(prioritized, settled);
 }
 
 /**
@@ -1040,7 +1039,7 @@ export function normalizeTxdotDistrictPayload(payload, district) {
  * Fetch TxDOT ITS highway cameras (Texas), keyless. Districts come from
  * CCTV_TXDOT_DISTRICTS (comma-separated codes; empty string disables the
  * pack). One official JSON catalog per district, identical schema statewide;
- * districts fetch in parallel and fail independently.
+ * districts are fetched a few at a time and fail independently.
  *
  * @returns {Promise<Array<object>>} Normalized camera source objects.
  */
@@ -1057,19 +1056,17 @@ export async function loadTxdotSourcesFromOpenData() {
   ];
   if (!districts.length) return [];
 
-  const settled = await Promise.allSettled(
-    districts.map(async (district) => {
-      const resp = await fetch(TXDOT_CCTV_STATUS_URL(district), {
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'gods-eye-view-cctv-proxy/1.0',
-        },
-        signal: AbortSignal.timeout(CCTV_SOURCE_FETCH_TIMEOUT_MS),
-      });
-      if (!resp.ok) throw new Error(`${district} HTTP ${resp.status}`);
-      return { district, payload: await resp.json() };
-    }),
-  );
+  const settled = await eachDistrict(districts, async (district) => {
+    const resp = await fetch(TXDOT_CCTV_STATUS_URL(district), {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'gods-eye-view-cctv-proxy/1.0',
+      },
+      signal: AbortSignal.timeout(CCTV_SOURCE_FETCH_TIMEOUT_MS),
+    });
+    if (!resp.ok) throw new Error(`${district} HTTP ${resp.status}`);
+    return { district, payload: await resp.json() };
+  });
 
   const cameras = [];
   for (const result of settled) {
@@ -1098,7 +1095,7 @@ export async function loadTxdotSourcesFromOpenData() {
   console.log(
     `[CCTV] Loaded TxDOT camera sources: ${cameras.length} online across ${districts.join(',')} (using nearest ${prioritized.length})`,
   );
-  return prioritized;
+  return markIncomplete(prioritized, settled);
 }
 
 /**
@@ -2658,8 +2655,9 @@ export async function loadWsdotSourcesFromOpenData() {
     const maxRaw = Number(
       process.env.CCTV_WSDOT_MAX_SOURCES || DEFAULT_WSDOT_MAX_SOURCES,
     );
+    // Up to the whole state (about 1,650 cameras).
     const maxCount = Number.isFinite(maxRaw)
-      ? Math.max(8, Math.min(1200, Math.floor(maxRaw)))
+      ? Math.max(8, Math.min(2000, Math.floor(maxRaw)))
       : DEFAULT_WSDOT_MAX_SOURCES;
     const prioritized = prioritizeSources(cameras, maxCount, WSDOT_ANCHORS);
     console.log(

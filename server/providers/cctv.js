@@ -541,13 +541,15 @@ export function cctvProxy({ sourceRoot = process.cwd() } = {}) {
             ? source?.url
             : '');
 
-        const upstreamImage = upstreamCandidate
-          ? await sharedFrame(upstreamCandidate, () =>
-              source?.sourceKind === 'txdot-its'
-                ? fetchTxdotSnapshot(upstreamCandidate)
-                : fetchCctvImageFromUpstream(upstreamCandidate),
-            )
-          : null;
+        const readImage = () =>
+          source?.sourceKind === 'txdot-its'
+            ? fetchTxdotSnapshot(upstreamCandidate)
+            : fetchCctvImageFromUpstream(upstreamCandidate);
+        // Many people may watch one camera on a hosted server.
+        const upstreamImage =
+          req.account && upstreamCandidate
+            ? await sharedFrame(upstreamCandidate, readImage)
+            : await readImage();
         if (upstreamImage?.ok) {
           setHealth(cameraId, {
             status: 'ok',

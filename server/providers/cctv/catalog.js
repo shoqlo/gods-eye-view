@@ -178,6 +178,46 @@ const LIVE_PACKS = [
     load: loadA22SourcesFromOpenDataHub,
   },
 ];
+/** How long a network's cameras are kept when it no longer lists them. */
+const KNOWN_MS = 24 * 60 * 60 * 1000;
+/** When to ask again after a refresh that left a network incomplete, and how
+ * often in a row: a network with a broken district waits its turn after that. */
+const RETRY_MS = 2 * 60 * 1000;
+const RETRIES = 3;
+
+/**
+ * Remember what each network last listed. One that does not answer, or answers
+ * only in part, keeps the cameras it had: the cameras are most likely still
+ * there, and their pictures are fetched live anyway, so one that is gone shows
+ * itself as not answering.
+ */
+export function createKnownCameras({ now = Date.now } = {}) {
+  const known = new Map();
+  return (name, loaded) => {
+    const before = known.get(name);
+    const whole = loaded.length > 0 && !loaded.incomplete;
+    if (whole || !before || now() - before.at > KNOWN_MS) {
+      if (loaded.length) known.set(name, { at: now(), cameras: loaded });
+      else known.delete(name);
+      return loaded;
+    }
+    const listed = new Set(loaded.map(({ id }) => id));
+    const cameras = [
+      ...loaded,
+      ...before.cameras.filter(({ id }) => !listed.has(id)),
+    ];
+    // How many the network has, and where: at least what it had.
+    const { available, region } =
+      loaded.available > before.cameras.available ? loaded : before.cameras;
+    Object.defineProperty(cameras, 'available', { value: available });
+    Object.defineProperty(cameras, 'region', { value: region });
+    Object.defineProperty(cameras, 'incomplete', { value: true });
+    // What it listed now counts too, but not as a full answer.
+    before.cameras = cameras;
+    return cameras;
+  };
+}
+
 /**
  * Load CCTV sources from a local JSON file (CCTV_SOURCES_FILE env or default).
  *
@@ -228,6 +268,8 @@ export function createCctvCatalog({ sourceRoot = process.cwd() } = {}) {
   /** @type {Promise<Array<object>>|null} In-flight refresh, shared by concurrent
    * callers so a post-TTL burst launches ONE refetch, not one per request. */
   let _cctvSourceInflight = null;
+  const withKnown = createKnownCameras();
+  let _retries = 0;
   /** @type {WeakMap<Array<object>, Array<{pack: string, available: number, served: number}>>}
    * Packs that serve fewer cameras than they offer, keyed by the source list
    * they describe, so a request served the old list during a background
@@ -327,14 +369,17 @@ export function createCctvCatalog({ sourceRoot = process.cwd() } = {}) {
         : items.length,
       region: items.region ?? null,
     });
+    const lists = LIVE_PACKS.map((pack, index) =>
+      withKnown(
+        pack.name,
+        liveResults[index]?.status === 'fulfilled'
+          ? liveResults[index].value
+          : [],
+      ),
+    );
     const packs = [
       ...LIVE_PACKS.map((pack, index) =>
-        normalizePack(
-          pack.name,
-          liveResults[index]?.status === 'fulfilled'
-            ? liveResults[index].value
-            : [],
-        ),
+        normalizePack(pack.name, lists[index]),
       ),
       normalizePack('file', fromFile),
       normalizePack('env', fromEnv),
@@ -379,7 +424,10 @@ export function createCctvCatalog({ sourceRoot = process.cwd() } = {}) {
         `[CCTV] source refresh returned empty; serving ${_cctvSourceCache.length} stale cameras`,
       );
     }
-    _cctvSourceCacheAt = Date.now();
+    _retries = lists.some(({ incomplete }) => incomplete) ? _retries + 1 : 0;
+    const again =
+      _retries > 0 && _retries <= RETRIES ? RETRY_MS : CCTV_SOURCE_CACHE_MS;
+    _cctvSourceCacheAt = Date.now() - (CCTV_SOURCE_CACHE_MS - again);
     return _cctvSourceCache;
   }
 

@@ -1,0 +1,36 @@
+# Wildfire Watch, built once and run anywhere. From the repository root:
+#
+#   docker build -f deploy/Dockerfile -t wildfire-watch .
+#
+# `deploy/wildfire.sh` does this for you. The Dockerfile in the repository root
+# is something else: a development server over a live checkout.
+#
+# Same Node as CI and the root Dockerfile, pinned by digest.
+FROM node:24.22.2-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf383b1920c AS build
+WORKDIR /app
+ENV PUPPETEER_SKIP_DOWNLOAD=1
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY . .
+# The build needs about 2 GB of memory. What only the tests use is left behind.
+RUN npm run build \
+  && npm uninstall --no-save --no-audit --no-fund \
+    puppeteer happy-dom @happy-dom/global-registrator @vue/test-utils prettier sharp \
+  && rm -rf docs \
+  && find src server scripts build -name '*.test.mjs' -delete
+
+FROM node:24.22.2-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf383b1920c
+WORKDIR /app
+# The program belongs to root and is not writable by the user it runs as. What
+# it keeps goes to /data: the logins (back these up) and the cache (no need).
+COPY --from=build /app /app
+RUN mkdir -p /data/accounts /data/cache \
+  && chown -R node:node /data \
+  && ln -s /data/cache .gev-cache
+USER node
+ENV NODE_ENV=production PORT=4173 WILDFIRE_DATA_DIR=/data/accounts
+VOLUME /data
+EXPOSE 4173
+HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --start-interval=2s --retries=4 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/healthz').then((r)=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+CMD ["node", "deploy/start.mjs"]

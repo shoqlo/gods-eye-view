@@ -437,9 +437,12 @@ export function fireWatchProxy({
     if (!(keepWarmMs > 0) || !server.httpServer) return;
     let timer = null;
     server.httpServer.once('listening', () => {
-      refresh();
-      cameras.keepFresh();
-      timer = setInterval(refresh, keepWarmMs);
+      const stayFresh = () => {
+        refresh();
+        cameras.keepFresh();
+      };
+      stayFresh();
+      timer = setInterval(stayFresh, keepWarmMs);
       timer.unref?.();
     });
     server.httpServer.once('close', () => clearInterval(timer));
