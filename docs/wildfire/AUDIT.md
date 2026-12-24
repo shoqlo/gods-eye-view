@@ -36,6 +36,11 @@ removed.
 | Each camera network dropped the cameras farthest from cities first, which is where fires are | Limits above what California, Washington, British Columbia and rural Texas publish |
 | On a phone, choosing what to look for seemed to do nothing | The list comes into view |
 | A list someone was reading jumped when new data arrived | An open fire stays where it is |
+| Camera pictures were cut to fit, small, and did not say how old they were | Whole, a click fills the screen, and the age stands under each |
+| Cameras could only be reached through a fire, and few fires have any | **Near a place** shows them for any place |
+| A nearer road camera came before the mountain lookout that sees the smoke | Lookouts that face the fire come first |
+| The bare address opened the globe, not the fires | It opens the fires |
+| Nobody could look at it before renting a server | One link or one command: `TRY-IT.md` |
 
 ## 3. What would have gone wrong with other people on it
 
@@ -56,11 +61,11 @@ removed.
 
 | Open | Why | Who can close it |
 | --- | --- | --- |
-| No status was compared with the ground | Needs reports from fire services | Researchers: `VALIDATION.md`, section 7 |
+| No status was compared with the ground. The list was, once: 3 of 10 fires of a fire service were on it | Needs reports from fire services, over a season | Researchers: `VALIDATION.md`, sections 6 and 7 |
 | One week of December was tested | There was no other | Repeat in July |
 | Rising fire weather is shown too large (+64% for +36%) | The model exaggerates change; the direction is right 78% of the time | Us: shrink it by the measured factor once a second season confirms it |
 | Fire weather does not foretell fires | Tested; it is nearly chance | Nobody, with this data. The page says so |
-| Most fires have no camera near them: 34 of 5,522 had one | Where fires burn there are few public cameras | More networks help a little |
+| Most fires have no camera near them: 34 of 5,522 had one, and 28 of 5,347 later that day | Where fires burn there are few public cameras | More networks help a little |
 | Twelve camera networks were never seen answering (Norway, Finland, Estonia, northern Italy, London, Toronto, Calgary, Seattle, Austin, Delaware, Taiwan, Hong Kong) | Blocked where this was built | A server on the open internet |
 | The base map under the 3D fires, and the map's own search | Blocked where this was built | The operator, on the first day |
 | Official alerts come from the US and New South Wales only | Each service needs its own reader and permission | Us, by demand |

@@ -8,6 +8,7 @@ there will do, what the fire service says and whether a public camera can see it
 | Read | For |
 | --- | --- |
 | This brief | What it is, what it is not, how it is put together |
+| `TRY-IT.md` | How to look at all of it for yourself, without a server |
 | `VALIDATION.md` | What was tested, and what the tests showed |
 | `AUDIT.md` | What the audit before the launch found, repaired and left open |
 | `DATA-AND-METHOD.md` | How every number is made |

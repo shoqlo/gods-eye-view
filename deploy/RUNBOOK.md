@@ -3,6 +3,10 @@
 One small server, one script. The script is `deploy/wildfire.sh`; run it
 without a word after it to see everything it does.
 
+**Not sure yet?** Look at it yourself before you rent anything:
+`docs/wildfire/TRY-IT.md` opens all of it for you alone, in the browser or on your own
+computer, without a server.
+
 ## Put it on line
 
 You need:

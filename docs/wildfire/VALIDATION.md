@@ -2,7 +2,7 @@
 
 Wildfire Watch puts a word and a percentage beside every fire. This document
 says how each was tested, what came out, and what the tests cannot see. The
-results were made on 24 December 2026; three scripts make them again.
+results were made on 24 December 2026; four scripts make them again.
 
 | Claim on the page | Verdict |
 | --- | --- |
@@ -14,8 +14,9 @@ results were made on 24 December 2026; three scripts make them again.
 | Fire weather is rising or falling | **Direction holds** (78%), **the percentage runs high** (we show +64% where stations show +36%) |
 | Fire weather says which fires will grow, or where one starts | **No**, and the page says so |
 | The US risk score | **Never tested.** Its weights are judgement |
+| The list holds the fires that a fire service attends | **Not all.** 3 of 10 on one evening in one state, but both that were not yet under control (section 6) |
 
-Nothing was compared with what people saw on the ground. That is the largest gap,
+No status was compared with what people saw on the ground. That is the largest gap,
 and the best place for a researcher to start (section 7).
 
 ## 1. The change of a fire
@@ -181,10 +182,32 @@ not fitted. Do not price anything with it.
 - **Climate.** The live list knows one week. Whether a year is unusual needs the
   long FIRMS and burned-area archives.
 
+### A first look at the ground
+
+`scripts/wildfire/validate-official.mjs` holds a week of detections against the public
+list of the New South Wales Rural Fire Service, with its outlines. A fire counts as seen
+when a detection lies on it or within 1 km. On the evening of 24 December 2026:
+
+| Bush and grass fires on the official list | Listed | Seen during the week |
+| --- | --- | --- |
+| Being controlled (2,112 and 342 ha) | 2 | 2 |
+| Under control (0 to 917 ha) | 8 | 1 |
+| The same places moved 50 km, as a control | | none |
+
+The other way round, 4 of the 8 fires that satellites showed in the state were on the
+list. The strongest of all, 118 MW north of Swan Hill, was not.
+
+Read it as a warning, not as a rate: ten fires, one state, one evening. The list does not
+say when a fire began, so those under control may have burned before the week that we
+looked at, and it leaves out most planned and farm burning. What it does show is that an
+empty map is no proof that nothing burns, and that a fire on the map is no proof that
+anybody was called to it.
+
 ## 7. Questions worth a researcher's time
 
 1. **Do our statuses match the fire services'?** Compare growing and easing with the
-   daily sizes in the US incident reports or the NSW feed.
+   daily sizes in the US incident reports or the NSW feed. Section 6 has a start; run
+   its script on every day of an Australian summer.
 2. **Does it hold in a northern summer?** Run `validate-trend.mjs` again in July.
 3. **What do ten-minute satellites say?** GOES and Himawari publish fire power for
    the Americas and Asia-Pacific; they see between our passes.
@@ -202,8 +225,8 @@ kind of work: they hold what the page said on each day, before anybody knew bett
 node scripts/wildfire/validate-trend.mjs          # 65 MB, a few minutes
 node scripts/wildfire/validate-weather.mjs        # 600 MB, about ten minutes
 node scripts/wildfire/validate-weather-fires.mjs  # 400 MB, about ten minutes
+node scripts/wildfire/validate-official.mjs       # 3 MB, a few seconds
 ```
 
-They need Node 24, no keys and no account. The first and the last use the past week,
-so their numbers will differ from these; the second uses fixed dates and gives the
-same ones.
+They need Node 24, no keys and no account. The second uses fixed dates and gives the
+same numbers again; the others use the past week, so theirs will differ from these.

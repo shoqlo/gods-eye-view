@@ -1,0 +1,23 @@
+// Try Wildfire Watch in a browser, without a server and without installing
+// anything: https://codespaces.new/shoqlo/gods-eye-view/tree/main-ggnztk?quickstart=1
+// Only the GitHub account that opens it can reach it. See docs/wildfire/TRY-IT.md.
+{
+  "name": "Wildfire Watch",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:24-bookworm",
+  "postAttachCommand": { "server": "node deploy/try.mjs" },
+  "forwardPorts": [4173],
+  "portsAttributes": {
+    "4173": { "label": "Wildfire Watch", "onAutoForward": "openBrowser" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "ignore" },
+  "customizations": {
+    "codespaces": { "openFiles": ["docs/wildfire/TRY-IT.md"] },
+    "vscode": {
+      "settings": {
+        "workbench.editorAssociations": {
+          "*.md": "vscode.markdown.preview.editor"
+        }
+      }
+    }
+  }
+}

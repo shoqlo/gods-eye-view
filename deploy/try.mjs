@@ -135,23 +135,26 @@ function logTo(file) {
 /**
  * GitHub stops a codespace after half an hour without typing in it or output in
  * its terminal. Reading the site in another tab is neither, so the terminal says
- * something while somebody does. Nobody there, nothing said: then it stops, and
- * the free hours are kept.
+ * something while somebody does: a page was opened in the last two hours, and
+ * still asks for something. After that a forgotten tab does not use up the free
+ * hours, and the codespace stops.
  * @returns {import('vite').Plugin}
  */
-function sayInUse(everyMs = 10 * 60_000) {
-  let usedAt = 0;
+function sayInUse(everyMs = 10 * 60_000, atMostMs = 2 * 3_600_000) {
+  let openedAt = -Infinity;
+  let askedAt = -Infinity;
   setInterval(() => {
-    if (Date.now() - usedAt < everyMs)
-      say(`   in use, ${new Date().toISOString().slice(11, 16)} UTC`);
+    const now = Date.now();
+    if (now - askedAt < everyMs && now - openedAt < atMostMs)
+      say(`   in use, ${new Date(now).toISOString().slice(11, 16)} UTC`);
   }, everyMs);
   return {
     name: 'in-use',
     enforce: 'pre',
     configurePreviewServer(server) {
       server.middlewares.use((req, _res, next) => {
-        // A browser, not the server asking itself.
-        if (/^Mozilla/.test(req.headers['user-agent'])) usedAt = Date.now();
+        askedAt = Date.now();
+        if (req.headers.accept?.includes('text/html')) openedAt = askedAt;
         next();
       });
     },

@@ -256,7 +256,7 @@ export function guidePage({
     </table></div>
     <h3>What these tests cannot show</h3>
     <ul>
-      <li><strong>Nobody went to look.</strong> No status was compared with what happened on the ground.</li>
+      <li><strong>Nobody went to look.</strong> No status was compared with what happened on the ground. The list itself was held against that of the New South Wales Rural Fire Service on one evening in December 2026: satellites had seen 3 of its 10 bush and grass fires during the week, both that were still being controlled and one of the eight under control. Half of the fires that satellites showed there were not on the official list.</li>
       <li><strong>One season.</strong> The fire tests cover about a week in December 2026, when farm and savanna burning in Africa outweighs forest fires. How the method does in a northern summer is not known.</li>
       <li><strong>One source.</strong> Cloud or smoke that hides a fire hides it from every satellite at once. Two satellites agreeing does not rule that out.</li>
       <li><strong>The US risk score is a judgement.</strong> Its weights were chosen, not fitted to what fires did.</li>

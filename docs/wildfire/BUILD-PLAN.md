@@ -36,6 +36,7 @@ without help, sees how it is changing, and sees as much of it live as public sou
 
 ## 3. Launch: what only the operator can do
 
+0. **Walk through it yourself** first: `TRY-IT.md`, one link and ten minutes.
 1. **Rent a server** (Ubuntu 24.04; 2 GB of memory is enough, 4 GB is comfortable) and
    point an address at it.
 2. **Run one script**: `deploy/RUNBOOK.md`, about ten minutes, then its `check`.
