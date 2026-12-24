@@ -153,6 +153,8 @@ tidy() {
       *) docker image rm "$IMAGE:$tag" >/dev/null 2>&1 || true ;;
     esac
   done
+  # What builds leave behind, 1 to 2 GB each time, would fill a small disk in months.
+  docker builder prune -f --filter until=24h >/dev/null 2>&1 || true
 }
 
 setup() {
@@ -236,7 +238,11 @@ backup() {
   chmod 700 "$HERE/backups"
   (umask 077 && compose exec -T app tar -C /data -cz accounts archive >"$file")
   holds_logins "$file" || stop_with 'the backup has no logins in it.'
-  say "Saved to $file. Keep a copy somewhere else."
+  # Each one holds everything, so a few are enough here.
+  local old
+  printf '%s\n' "$HERE"/backups/wildfire-*.tar.gz | sort -r | tail -n +6 |
+    while read -r old; do rm -f -- "$old"; done
+  say "Saved to $file. Keep a copy somewhere else (here, the last five stay)."
 }
 
 restore() {

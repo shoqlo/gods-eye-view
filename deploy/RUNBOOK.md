@@ -7,11 +7,15 @@ without a word after it to see everything it does.
 
 You need:
 
-- **A server** with Ubuntu 24.04 and a public address. One processor, 2 GB of
-  memory and 20 GB of disk are enough, 4 GB of memory is comfortable. Any provider
-  will do. (On another Linux, install Docker with its compose plugin first.)
+- **A server** with Ubuntu 24.04 and a public address. One processor, 1 GB of
+  memory and 20 GB of disk are enough to begin with; on so little, setup and every
+  update take about five minutes instead of two. 2 GB is the safer choice, because a
+  busy fire season has not been tried. Any provider will do, also with ARM processors.
+  (On another Linux, install Docker with its compose plugin first.)
 - **An address** such as `fires.example.org`, with an A record that leads to the
-  server. Without one the script offers a free test address (`….sslip.io`).
+  server. Without one the script offers a free address (`….sslip.io`) for a trial
+  only: everybody who uses it shares one limit on certificates, so yours can be
+  refused, and links you have sent stop working when you change to your own.
 - **Ports 80 and 443 open** in the provider's firewall.
 
 Open the server's console on the provider's website, or connect with
@@ -82,10 +86,19 @@ the side to see whether it can, and only then switches. People wait three to fiv
 seconds and stay signed in. If the new version does not start, nothing changes.
 
 **Back up** after inviting people and then every week or so, and keep a copy off
-the server. Two things cannot be fetched again: the logins (the backup holds no
-passwords, only their hashes) and the table of every past day, which researchers
-build on. A year of tables is about 220 MB. Everything else (fires, cameras,
-weather) comes from the sources within a minute of starting.
+the server. Then you do not need the provider's paid backups. From your own computer
+(PowerShell on Windows, Terminal on a Mac), in the folder where the copy should go:
+
+```bash
+ssh root@ITS-ADDRESS "cd wildfire-watch && ./deploy/wildfire.sh backup"
+scp "root@ITS-ADDRESS:wildfire-watch/deploy/backups/*.tar.gz" .
+```
+
+Keep the copies to yourself: they hold the logins (no passwords, only their hashes).
+They also hold the table of every past day, which this server cannot make again;
+[NASA's archive](https://firms.modaps.eosdis.nasa.gov/download/) has only the
+detections behind it. A year of tables is about 220 MB. Everything else (fires,
+cameras, weather) comes from the sources within a minute of starting.
 
 **Once a month, have the versions renewed.** Node, Caddy and every package are fixed in
 the repository, so that an update brings no surprises. A security release therefore
@@ -105,7 +118,7 @@ own security updates.
   start. The server tries again every five minutes and keeps the last forecast for
   up to 12 hours. `logs` says what failed.
 - **A day is missing from the tables.** The server was off that day, or had not yet
-  read a full week. A past day cannot be made again. If only the weather or the
+  read a full week. This server cannot make it again. If only the weather or the
   camera column of a day is empty, that source did not answer for three hours.
 - **Everybody is locked out.** `invite YOUR-NAME --admin` prints a new link.
 - **It says `people.json` cannot be read.** Then nobody can sign in, on

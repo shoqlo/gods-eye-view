@@ -1,9 +1,10 @@
 /**
  * One table a day of every fire area in the world, kept for good.
  *
- * The list of a past day cannot be made again: NASA's quick files reach back a
- * week and are corrected later, and a status depends on which passes had
- * arrived when it was worked out. So a hosted server writes the first list it
+ * This server cannot make the list of a past day again: NASA's quick files reach
+ * back a week, and a status depends on which passes had arrived when it was
+ * worked out. (The detections alone stay in NASA's archive, corrected after some
+ * five months: https://firms.modaps.eosdis.nasa.gov/download/.) So a hosted server writes the first list it
  * finishes after midnight UTC, weather and cameras included, to
  * `WILDFIRE_ARCHIVE_DIR`, compressed (about half a megabyte a day).
  * `/api/fire-watch/archive` hands the tables out.

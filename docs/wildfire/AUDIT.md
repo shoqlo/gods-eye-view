@@ -47,6 +47,8 @@ removed.
 | The daily table for researchers could be saved half empty, for good | Waits for all its columns; a test proves it |
 | An update could refuse visitors for ten seconds | They wait three to five seconds. Only a new version of the web front still refuses them, for half a second |
 | Setup stopped on a server busy with its own first updates | It waits |
+| The link for the owner's password died when the server restarted before it was opened, which a new Ubuntu often asks for | A restart leaves it alone |
+| What every build and every backup leaves behind would have filled a small disk within a year | Cleared at every update; the last five backups stay |
 | The site check said "ok" to old tables, and ten riddles when there was no certificate | It notices, and says what to do |
 | Known security holes in Vite (critical, in a part the site does not run), Node, vue-i18n, DOMPurify and ws. Repaired versions had been out since November | All raised. Nothing the server installs has a known hole on this day; the runbook says to look again every month |
 
@@ -65,7 +67,7 @@ removed.
 | No ten-minute satellite pictures over Europe and Africa | The source used has none | Another source |
 | The US score's weights were chosen, not fitted | Nobody has compared it with outcomes | A researcher |
 | Several sources forbid commercial use | `MONETISATION.md` lists them | The operator, before charging |
-| A public certificate, a rented server, an ARM processor, weeks of running | Not possible here | The operator, in the first days |
+| A public certificate, a rented server, weeks of running | Not possible here | The operator, in the first days |
 | The site is served by Vite's preview server | Its makers do not offer it for production. It sits behind Caddy and the login, and held 100 people | Us, if it grows |
 | Watchlists stay in one browser | Simpler, and nothing about people to store | By demand |
 | The wildfire panel's words in other languages are machine-made; the fires page and the guide are in English only | No native reader has seen them | Native readers |
