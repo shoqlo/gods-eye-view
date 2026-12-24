@@ -565,6 +565,16 @@ export function accountsPlugin({
         );
         return;
       }
+      const waiting = people
+        .list()
+        .find((one) => one.admin && one.invitedUntil);
+      if (waiting) {
+        // A new link would put an end to the one `setup` has just shown.
+        log(
+          `[accounts] Nobody can sign in to ${site} yet: the link for "${waiting.name}" has not been opened. It works until ${waiting.invitedUntil.slice(0, 10)}; "invite ${waiting.name} --admin" makes a new one.`,
+        );
+        return;
+      }
       const { name, code } = people.invite(admin, { admin: true });
       log(
         `[accounts] Nobody can sign in to ${site} yet. Open this link to choose the password for "${name}" (it works once, for 7 days):\n\n  ${site}/welcome?code=${code}\n`,

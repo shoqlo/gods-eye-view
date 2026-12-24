@@ -511,7 +511,7 @@ test('without a public address there are no logins', () => {
   assert.deepEqual(used, []);
 });
 
-test('the first start prints a link for the first login, until it is used', async (t) => {
+test('the first start prints a link for the first login, and a restart leaves it alone', async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'wildfire-first-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const start = () => {
@@ -529,11 +529,17 @@ test('the first start prints a link for the first login, until it is used', asyn
     listening();
     return lines.join('\n');
   };
-  start();
-  const text = start();
-  const code = /https:\/\/fires\.example\.org\/welcome\?code=([\w-]+)/.exec(
-    text,
-  )[1];
+  const link = /https:\/\/fires\.example\.org\/welcome\?code=([\w-]+)/;
+
+  // A link nobody opened for a week is replaced by a new one.
+  const weekAgo = Date.now() - 8 * 86_400_000;
+  createPeople({ dir, now: () => weekAgo }).invite('basil', { admin: true });
+  const code = link.exec(start())[1];
+
+  const again = start();
+  assert.doesNotMatch(again, link);
+  assert.match(again, /the link for "basil" .* works until \d{4}-\d\d-\d\d;/);
+
   const people = createPeople({ dir });
   assert.equal(await people.accept(code, PASSWORD), 'basil');
   assert.equal(people.list()[0].admin, true);
