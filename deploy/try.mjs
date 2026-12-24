@@ -241,6 +241,9 @@ Object.assign(process.env, {
     .filter(Boolean)
     .join(),
 });
+// GitHub gives every program in a codespace a key to the repository. The site
+// needs none.
+if (inCodespace) delete process.env.GITHUB_TOKEN;
 let start = `${origin}/wildfire`;
 if (withLogin) {
   const { createPeople } = await import('../server/accounts/people.js');

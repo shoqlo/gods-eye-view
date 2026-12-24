@@ -80,7 +80,7 @@ removed.
 
 ## 5. How it was checked at the end
 
-- 10,824 automatic tests: 10,821 pass, none fails, 3 are skipped because they need
+- 10,839 automatic tests: 10,836 pass, none fails, 3 are skipped because they need
   Windows or IPv6.
 - Every page in a real browser, on a desktop and a phone. An accessibility check of all
   pages but the 3D map found nothing.
