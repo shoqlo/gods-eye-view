@@ -136,6 +136,30 @@ test('cameras in reach: facing the fire first, then nearest', async () => {
   assert.equal((await call(cameras(), '/?lat=39&lon=-121&limit=1')).json.cameras.length, 1);
 });
 
+test('a mountain top that faces the fire comes before a nearer road camera', () => {
+  // All of them stand south of the point, and most look north.
+  const camera = (id, kind, km, headingDeg) => ({
+    id,
+    kind,
+    lat: 40 - km / 111,
+    lon: -120,
+    headingDeg,
+    fovDeg: 60,
+    reachKm: 60,
+  });
+  const index = indexCameras([
+    camera('road, away', 'roadside', 1, 180),
+    camera('road', 'roadside', 5, 0),
+    camera('top, away', 'lookout', 8, 180),
+    camera('top', 'lookout', 20, 0),
+    camera('further top', 'lookout', 30, 0),
+  ]);
+  assert.deepEqual(
+    index.near({ lat: 40, lon: -120 }).map((found) => found.camera.id),
+    ['top', 'further top', 'road', 'road, away', 'top, away'],
+  );
+});
+
 test('the search works across the antimeridian and near the poles', () => {
   const camera = { id: 'x', lat: 66, lon: 179.95, reachKm: 60 };
   const index = indexCameras([camera]);

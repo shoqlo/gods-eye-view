@@ -544,7 +544,7 @@ const SCRIPT_HEADERS = Object.freeze({
   'X-Content-Type-Options': 'nosniff',
 });
 
-/** Who is signed in. Only a hosted server has logins (`server/accounts`). */
+/** Who is signed in, where there are logins (`server/accounts`). */
 const accountLinks = ({ name, admin }) =>
   `${admin ? '<a href="/people">People</a>\n      ' : ''}<a href="/account">Your login (${escapeHtml(name)})</a>`;
 
@@ -579,11 +579,17 @@ export function wildfirePage({
     const head = req.method === 'HEAD';
     if (path === '/' || path === '') {
       res.writeHead(200, PAGE_HEADERS);
-      res.end(head ? undefined : pageFor(req.account));
+      res.end(head ? undefined : pageFor(origin && req.account));
       return;
     }
     if (path === '/guide') {
-      const guide = guidePage({ origin, contact, days: await archive.days() });
+      const guide = guidePage({
+        // Without logins only this computer is served, and no key is needed.
+        origin: origin ?? `http://localhost:${req.socket?.localPort ?? 4173}`,
+        keys: Boolean(origin),
+        contact,
+        days: await archive.days(),
+      });
       res.writeHead(200, GUIDE_HEADERS);
       res.end(head ? undefined : guide);
       return;

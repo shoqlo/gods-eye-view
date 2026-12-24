@@ -142,7 +142,10 @@ export function indexCameras(cameras) {
     if (cell) cell.push(camera);
     else cells.set(key, [camera]);
   }
-  /** Cameras in reach of a point: those facing it first, then nearest. */
+  /**
+   * Cameras in reach of a point: those facing it first, then nearest. A mountain
+   * top that faces it sees far more than a road camera that does.
+   */
   function near(point) {
     const dLat = MAX_REACH_KM / 110;
     const dLon = dLat / Math.max(0.15, Math.cos(point.lat * RADIANS));
@@ -163,10 +166,9 @@ export function indexCameras(cameras) {
           if (km <= camera.reachKm)
             found.push({ camera, km, facing: isFacing(camera, point) });
         }
-    return found.sort(
-      (a, b) =>
-        Number(b.facing === true) - Number(a.facing === true) || a.km - b.km,
-    );
+    const rank = ({ camera, facing }) =>
+      facing === true ? (camera.kind === 'lookout' ? 0 : 1) : 2;
+    return found.sort((a, b) => rank(a) - rank(b) || a.km - b.km);
   }
   return { size: cameras.length, near };
 }

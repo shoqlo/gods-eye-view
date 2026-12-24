@@ -121,13 +121,18 @@ try {
       '/wildfire/finder.js',
     ])
       must((await ask(target)).status === 200, `${target} is missing`);
+    const typed = await ask('/', { headers: { accept: 'text/html' } });
+    must(
+      typed.headers.get('location') === '/wildfire',
+      'the bare address leads elsewhere',
+    );
   });
   await check('the guide for researchers', async () => {
     const page = await (await ask('/wildfire/guide')).text();
     must(page.includes(`${origin}/api/fire-watch`), 'its examples lead away');
   });
   await check('the 3D map', async () => {
-    const page = await (await ask('/')).text();
+    const page = await (await ask('/?map')).text();
     const script = /src="(\/assets\/[^"]+\.js)"/.exec(page)?.[1];
     must(script, 'the page has no script');
     must((await ask(script)).status === 200, 'its script is missing');

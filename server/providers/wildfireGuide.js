@@ -170,12 +170,13 @@ export const GUIDE_CSP = [
 ].join('; ');
 
 /**
- * @param {{origin?: string, contact?: string, days?: string[]}} options
- *   `origin` is the address people use, for the examples; `days` are the days
- *   with a daily table.
+ * @param {{origin?: string, keys?: boolean, contact?: string, days?: string[]}} options
+ *   `origin` is the address people use, for the examples; `keys` whether a
+ *   script needs one; `days` are the days with a daily table.
  */
 export function guidePage({
   origin = 'https://fires.example.org',
+  keys = true,
   contact = '',
   days = [],
 } = {}) {
@@ -284,7 +285,11 @@ export function guidePage({
     ${pastDays(days)}
     <p>For any other day, <a href="https://firms.modaps.eosdis.nasa.gov/download/">NASA’s archive</a> has the detections themselves: VIIRS since 2012, MODIS since 2000. It has no areas, trends or weather, and after about five months NASA replaces the quick data with corrected data.</p>
     <h3>From a script</h3>
-    <p>Create a key under <a href="/account">Your login</a> and keep it out of your code, for example in an environment variable called <code>WILDFIRE_KEY</code>.</p>
+    <p>${
+      keys
+        ? 'Create a key under <a href="/account">Your login</a> and keep it out of your code, for example in an environment variable called <code>WILDFIRE_KEY</code>.'
+        : 'This copy has no logins, so scripts on the same computer need no key: leave out the part with <code>Authorization</code>. On a hosted server everybody makes a key of their own.'
+    }</p>
     <pre tabindex="0" role="group" aria-label="Example for the command line"><code># Command line: Australia, everything that is new or growing
 curl -H "Authorization: Bearer $WILDFIRE_KEY" \\
   "${site}/api/fire-watch?format=csv&amp;country=Australia&amp;status=new,growing" -o fires.csv</code></pre>

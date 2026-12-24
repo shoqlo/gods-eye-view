@@ -208,6 +208,27 @@ function fromThisSite(req, origin) {
 }
 
 /**
+ * Let a known person through. The owner's own doors stay shut, and later routes
+ * learn who is asking, because limits are per person, not per address.
+ */
+export function admitPerson(account, req, res, next) {
+  if (
+    OWNER_ONLY.test(new URL(req.url, 'http://localhost').pathname) ||
+    OWNER_ONLY.test(req.url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, ''))
+  ) {
+    res.writeHead(404, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    });
+    return res.end(
+      '{"error":"Not available on a hosted server","hosted":true}',
+    );
+  }
+  req.account = account;
+  return next();
+}
+
+/**
  * @param {object} options
  * @param {string} options.origin The public address, from `publicOrigin`.
  */
@@ -493,21 +514,7 @@ export function createGate({
     if (session?.renew)
       res.setHeader('Set-Cookie', signedInCookie(account.name));
     if (mine) return mine(req, res, account);
-    if (
-      OWNER_ONLY.test(url.pathname) ||
-      OWNER_ONLY.test(req.url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, ''))
-    ) {
-      res.writeHead(404, {
-        'Content-Type': 'application/json',
-        'Cache-Control': 'no-store',
-      });
-      return res.end(
-        '{"error":"Not available on a hosted server","hosted":true}',
-      );
-    }
-    // What later routes go by: limits are per person, not per address.
-    req.account = account;
-    return next();
+    return admitPerson(account, req, res, next);
   }
 
   return async function gate(req, res, next) {

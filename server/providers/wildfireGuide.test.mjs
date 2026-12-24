@@ -104,6 +104,14 @@ test('a document without scripts, whose links all lead somewhere', () => {
   ]);
 });
 
+test('a copy without logins asks for no key', () => {
+  assert.match(GUIDE, /Create a key under <a href="\/account">/);
+  const page = guidePage({ origin: 'http://localhost:4173', keys: false });
+  assert.doesNotMatch(page, /href="\/account"/);
+  assert.match(page, /scripts on the same computer need no key/);
+  assert.match(page, /"http:\/\/localhost:4173\/api\/fire-watch\?/);
+});
+
 test('it is served signed in or not at all, with the address people use', async () => {
   let handler;
   wildfirePage({

@@ -167,9 +167,11 @@ test('"Report a problem" appears only for a real address', () => {
 
 test('the page shows who is signed in, as text, and people only to those who may invite', () => {
   let handler;
-  wildfirePage().configureServer({
-    middlewares: { use: (_path, fn) => (handler = fn) },
-  });
+  const install = (options) =>
+    wildfirePage(options).configureServer({
+      middlewares: { use: (_path, fn) => (handler = fn) },
+    });
+  install({ origin: 'https://fires.example.org' });
   const served = (account) => {
     const { req, res } = exchange();
     req.account = account;
@@ -181,6 +183,9 @@ test('the page shows who is signed in, as text, and people only to those who may
   assert.match(sam, /href="\/account">Your login \(sam\$&amp;&lt;b&gt;\)<\/a>/);
   assert.doesNotMatch(sam, /href="\/people"/);
   assert.match(served({ name: 'boss', admin: true }), /href="\/people"/);
+  // A copy for one person has nobody to sign out, and nowhere to do it.
+  install({ origin: undefined });
+  assert.doesNotMatch(served({ name: 'you', admin: false }), /"\/account"/);
 });
 
 test('what is hidden is not shown because its class sets a display', () => {
