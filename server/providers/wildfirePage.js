@@ -261,7 +261,17 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   .sat-controls label { display: flex; gap: .25rem; align-items: center; font-size: .8125rem; color: var(--dim); }
   .cams { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: .5rem; margin: .5rem 0; align-items: start; }
   .cam { margin: 0; border: 1px solid var(--line); border-radius: .5rem; overflow: hidden; background: #0d141a; }
-  .cam img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: #05080b; }
+  /* The whole picture: smoke shows at its upper edge. */
+  .cam button { display: block; width: 100%; padding: 0; border: 0; border-radius: 0; background: #05080b; cursor: zoom-in; }
+  .cam img { display: block; width: 100%; height: auto; }
+  .cam.large { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; border: 0; border-radius: 0; }
+  .cam.large button { flex: 1; min-height: 0; cursor: zoom-out; }
+  .cam.large button::after { content: "✕ Close"; position: absolute; top: .75rem; right: .75rem; padding: .375rem .75rem; border-radius: .375rem; background: rgba(5, 8, 11, .8); }
+  .cam.large img { height: 100%; object-fit: contain; }
+  body:has(.cam.large) { overflow: hidden; }
+  .cam .old { color: #ffd166; }
+  .place-cams { margin-top: .75rem; }
+  .place-cams summary { cursor: pointer; font-weight: 600; }
   .cam figcaption { padding: .375rem .5rem; font-size: .75rem; color: var(--dim); }
   .cam figcaption strong { color: var(--ink); }
   .loc-links { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: .25rem; font-size: .8125rem; }
@@ -305,7 +315,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
     <nav class="top-links" aria-label="Wildfire Watch">
       <a href="#help">How to use</a>
       <a href="/wildfire/guide">For researchers</a>
-      <a id="globe-home" href="/">3D map</a>
+      <a id="globe-home" href="/?map">3D map</a>
       <!-- contact -->
       <!-- account -->
     </nav>
@@ -344,6 +354,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
     <div id="place-choices" class="choices" hidden></div>
     <p id="place-note" class="note" hidden></p>
     <article id="weather" class="weather" aria-live="polite" hidden></article>
+    <details id="place-cams" class="place-cams" hidden></details>
   </section>
 
   <details class="refine" id="refine">
@@ -372,7 +383,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
       <button type="button" id="clear" hidden>Clear filters</button>
       <button type="button" id="copy-link">Copy link</button>
       <button type="button" id="download">Download CSV</button>
-      <a id="open-globe" href="/">Show on the 3D map</a>
+      <a id="open-globe" href="/?map">Show on the 3D map</a>
       <span id="flash" class="flash" role="status"></span>
     </div>
   </div>

@@ -344,10 +344,10 @@
   }
 }
 
-/* The way to the simpler finder page, under the caveat. */
+/* The way back to the fires page, above everything else. */
 #fire-watch-panel .fire-watch-finder-link {
   display: block;
-  margin-top: 6px;
+  margin-bottom: 8px;
   font-size: 11px;
   color: var(--accent, #5fb0ff);
 }

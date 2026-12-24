@@ -561,6 +561,9 @@ export function cctvProxy({ sourceRoot = process.cwd() } = {}) {
             'Content-Type': upstreamImage.contentType,
             'Cache-Control': 'no-store',
             'X-CCTV-Source': 'upstream-image',
+            ...(upstreamImage.takenAt && {
+              'X-CCTV-Taken': new Date(upstreamImage.takenAt).toISOString(),
+            }),
           });
           res.end(upstreamImage.body);
           return;

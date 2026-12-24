@@ -302,7 +302,7 @@ test('the document links only to itself, its script, the guide and the globe', (
   assert.deepEqual(internal, [
     '#help',
     '#lists',
-    '/',
+    '/?map',
     '/login',
     '/wildfire/app.js',
     '/wildfire/guide',

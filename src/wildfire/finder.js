@@ -756,13 +756,23 @@ export function decodeCriteria(search, context = {}) {
 
 /** How far the globe's view leans from straight down, so the land has depth. */
 const TILT_DEG = 30;
+/** Higher up it looks straight down: a leaning view would show mostly sky. */
+const TILT_BELOW_M = 3_000_000;
+/** From here the whole Earth fits in the picture. */
+const WHOLE_EARTH_M = 15_000_000;
+
+/** The Earth, turned to where most of its fires burn in any season. */
+export const WORLD_VIEW = Object.freeze({
+  point: Object.freeze({ lat: 5, lon: 25 }),
+  altitudeM: WHOLE_EARTH_M,
+});
 
 /**
  * The latitude the globe's camera stands at to have a point in the middle of
  * its picture. It looks north and leans forward, so it stands south of it.
  */
-function standingLat(point, altitudeM) {
-  const tilt = (TILT_DEG * Math.PI) / 180;
+function standingLat(point, altitudeM, tiltDeg) {
+  const tilt = (tiltDeg * Math.PI) / 180;
   const height = 1 + altitudeM / 1000 / EARTH_RADIUS_KM;
   const back = Math.asin(height * Math.sin(tilt)) - tilt;
   return Math.max(-89, point.lat - (back * 180) / Math.PI);
@@ -773,20 +783,21 @@ function standingLat(point, altitudeM) {
  * active fires, fire perimeters and wind, plus cameras where there are any.
  */
 export function globeLink(point, { altitudeM = 120_000, cameras = 0 } = {}) {
-  if (!validPoint(point)) return '/';
-  const altitude = clampNumber(altitudeM, 5_000, 3_000_000);
+  if (!validPoint(point)) return '/?map';
+  const altitude = clampNumber(altitudeM, 5_000, WHOLE_EARTH_M);
+  const tiltDeg = altitude > TILT_BELOW_M ? 0 : TILT_DEG;
   const params = new URLSearchParams({
     v: String(LAYER_STATE_VERSION),
-    lat: standingLat(point, altitude).toFixed(4),
+    lat: standingLat(point, altitude, tiltDeg).toFixed(4),
     lon: point.lon.toFixed(4),
     alt: String(Math.round(altitude)),
     heading: '0',
-    pitch: String(TILT_DEG - 90),
+    pitch: String(tiltDeg - 90),
   });
   // `l` lists exactly the layers to show; every other layer is left off.
   const layers =
     cameras > 0 ? [FIRE_MODE_LAYERS, CAMERA_LAYER] : [FIRE_MODE_LAYERS];
-  return `/#${params.toString()}&l=${layers.join('.')}`;
+  return `/?map#${params.toString()}&l=${layers.join('.')}`;
 }
 
 /** A camera height that frames a fire's perimeter, in metres. */
@@ -802,9 +813,28 @@ export function fireAltitudeM(zone) {
   return clampNumber(spanKm * 3_000, 20_000, 600_000);
 }
 
+/** The side of the Earth most points are on: the direction of their sum. */
+function heaviestSide(points) {
+  const radians = Math.PI / 180;
+  let x = 0;
+  let y = 0;
+  let z = 0;
+  for (const { lat, lon } of points) {
+    x += Math.cos(lat * radians) * Math.cos(lon * radians);
+    y += Math.cos(lat * radians) * Math.sin(lon * radians);
+    z += Math.sin(lat * radians);
+  }
+  return {
+    lat: Math.atan2(z, Math.hypot(x, y)) / radians,
+    lon: Math.atan2(y, x) / radians,
+  };
+}
+
 /**
  * Where to point the globe so every listed fire is in view: the middle of
- * their centres and a height that spans them. Null when no fire has a position.
+ * their centres and a height that spans them. Fires all round the world get the
+ * whole Earth, turned to where most of them are. Null when no fire has a
+ * position.
  */
 export function rowsView(rows) {
   const points = (Array.isArray(rows) ? rows : [])
@@ -818,13 +848,15 @@ export function rowsView(rows) {
   const east = Math.max(...lons);
   const west = Math.min(...lons);
   const midLat = (north + south) / 2;
+  if (east - west > 120)
+    return { point: heaviestSide(points), altitudeM: WHOLE_EARTH_M };
   const spanKm = Math.max(
     (north - south) * 111,
     (east - west) * 111 * Math.cos(midLat * (Math.PI / 180)),
   );
   return {
     point: { lat: midLat, lon: (east + west) / 2 },
-    altitudeM: clampNumber(spanKm * 2_000, 80_000, 6_000_000),
+    altitudeM: clampNumber(spanKm * 2_000, 80_000, WHOLE_EARTH_M),
   };
 }
 

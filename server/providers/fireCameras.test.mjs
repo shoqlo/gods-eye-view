@@ -103,6 +103,18 @@ test('a road camera’s direction is only used when it is known for sure', () =>
   assert.equal(sure.frame, '/api/cctv/frame/b');
 });
 
+test('a camera with moving video only is left to the 3D map', () => {
+  const at = { lat: 1, lon: 1 };
+  assert.deepEqual(
+    mapRoadside([
+      { id: 'video', ...at, feedType: 'hls', snapshotUrl: '' },
+      { id: 'both', ...at, feedType: 'hls', snapshotUrl: 'https://example.org/a.jpg' },
+      { id: 'picture', ...at, feedType: 'image' },
+    ]).map((camera) => camera.id),
+    ['both', 'picture'],
+  );
+});
+
 test('cameras in reach: facing the fire first, then nearest', async () => {
   const { status, json } = await call(cameras(), `/?lat=${FIRE.lat}&lon=${FIRE.lon}`);
   assert.equal(status, 200);

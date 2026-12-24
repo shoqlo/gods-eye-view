@@ -298,13 +298,14 @@ function mountPanel({
     ),
   );
 
-  // The finder page is the simpler front door to the same list: search by
-  // place, fire weather, share links and CSV. Both keep one watchlist
-  // (WATCH_STORAGE_KEY), so a fire starred in either shows in both.
+  // The finder page has the fires of the whole world, where this panel has the
+  // US incidents. Both keep one watchlist (WATCH_STORAGE_KEY), so a fire
+  // starred in either shows in both. The way back comes first: most people
+  // arrive from there, and at the end of the panel nobody saw it.
   const finderLink = el(
     'a',
     'fire-watch-finder-link',
-    t('Open the finder: search a place, share, export'),
+    t('Back to the list of fires worldwide'),
   );
   finderLink.href = '/wildfire';
 
@@ -312,6 +313,7 @@ function mountPanel({
   // the provenance and the caveat. The sources line used to sit above the
   // search, where it pushed the first fire off a short rail.
   body.append(
+    finderLink,
     posture,
     intro,
     searchWrap,
@@ -321,7 +323,6 @@ function mountPanel({
     help,
     conditions,
     note,
-    finderLink,
   );
   inner.append(header, body);
   panel.append(glow, inner);

@@ -89,7 +89,14 @@ const cameras = createFireCameras({
       lon: 150.45,
       credit: 'Live Traffic NSW',
     },
-    { id: 'tallinn', name: 'Tallinn', lat: 59.4, lon: 24.7, credit: 'Tallinn' },
+    // A city with more cameras than the page shows at first, and no fire.
+    ...Array.from({ length: 14 }, (_, i) => ({
+      id: `tallinn-${i}`,
+      name: `Tallinn ${i}`,
+      lat: 59.4 + i / 1000,
+      lon: 24.7,
+      credit: 'Tallinn',
+    })),
   ],
 });
 /** The worldwide forecast: dangerous in Australia, mild elsewhere. */
@@ -299,6 +306,7 @@ const routes = {
 const requests = [];
 let fireListDown = false;
 let signedOut = false;
+let pictureAgeMs = 4 * 60_000;
 /** Himawari's frames at night: black in daylight colours, grey in infrared. */
 const FRAME_BYTES = {
   Himawari_AHI_Band3_Red_Visible_1km: 2690,
@@ -327,7 +335,10 @@ globalThis.fetch = async (input) => {
       headers: {
         'content-type': 'image/jpeg',
         // A dead camera is answered with a drawing, and the header says so.
-        'x-cctv-source': url.includes('nsw-1') ? 'upstream-image' : 'synthetic',
+        'x-cctv-source': url.includes('dead') ? 'synthetic' : 'upstream-image',
+        ...(url.includes('nsw-1') && {
+          'x-cctv-taken': new Date(Date.now() - pictureAgeMs).toISOString(),
+        }),
       },
     });
   return reply({ error: 'not found' }, 404);
@@ -599,7 +610,7 @@ test('live cameras: a dead one says so instead of showing a stand-in picture', a
           : 0,
   );
   assert.match(dead.textContent, /not answering right now/);
-  assert.equal(dead.querySelector('img').hidden, true);
+  assert.equal(dead.querySelector('button').hidden, true);
   assert.equal(dead.querySelector('img').getAttribute('src'), null);
   await settle(
     () => live.querySelector('img').getAttribute('src'),
@@ -607,8 +618,51 @@ test('live cameras: a dead one says so instead of showing a stand-in picture', a
   );
   assert.match(
     live.textContent,
-    /Great Western Hwy at Katoomba · 13 km away · road or public camera · Live Traffic NSW/,
+    /Great Western Hwy at Katoomba · 13 km away · road or public camera · Live Traffic NSW · taken 4 min ago$/,
   );
+  assert.match(detail.textContent, /Live pictures, not video/);
+});
+
+test('a camera picture says when it is too old to be live', async () => {
+  const live = [...document.querySelectorAll('figure.cam')].find((figure) =>
+    figure.textContent.includes('Katoomba'),
+  );
+  pictureAgeMs = 3 * HOUR;
+  const refresh = intervals.findLast((entry) => entry.ms === 10_000).callback;
+  const asked = () =>
+    requests.filter((url) => url.includes('/frame/nsw-1')).length;
+  const before = asked();
+  refresh();
+  refresh();
+  assert.equal(asked(), before, 'a picture in the list waits for the third');
+  refresh();
+  await settle(
+    () => / · old picture, taken 3 h ago$/.test(live.textContent),
+    'the warning',
+  );
+  assert.equal(
+    live.querySelector('figcaption .old').textContent.length > 0,
+    true,
+  );
+
+  // Filling the screen brings a new one at once, and then every ten seconds.
+  live.querySelector('img').dispatchEvent(new Event('load'));
+  live.querySelector('button').click();
+  assert.equal(live.classList.contains('large'), true);
+  assert.equal(asked(), before + 2);
+  refresh();
+  assert.equal(asked(), before + 3);
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  assert.equal(live.classList.contains('large'), false);
+
+  // Nobody looks at the pictures of a fire that is closed.
+  live.closest('details').open = false;
+  refresh();
+  refresh();
+  refresh();
+  assert.equal(asked(), before + 3);
+  live.closest('details').open = true;
+  pictureAgeMs = 4 * 60_000;
 });
 
 test('"View from space" draws the detections on the satellite frame', async () => {
@@ -940,6 +994,41 @@ test('near a place: its fire weather, its fires, and what to try when there are 
     /QUIET.*Last seen \d+ h ago.*39 km away/,
   );
   assert.equal(count('near'), '1 area');
+});
+
+test('near a place: the live cameras there, even where nothing burns', async () => {
+  goal('near').click();
+  $('place-input').value = '59.4, 24.7';
+  $('place-form').dispatchEvent(new Event('submit', { cancelable: true }));
+  const box = $('place-cams');
+  await settle(() => /59\.400, 24\.700/.test(box.textContent), 'the place');
+  assert.equal(box.hidden, false);
+  assert.equal(box.textContent, 'Live cameras near 59.400, 24.700');
+  assert.equal(box.querySelector('figure'), null, 'none until it is opened');
+
+  box.open = true;
+  box.dispatchEvent(new Event('toggle'));
+  await settle(
+    () => box.querySelectorAll('figure').length === 4,
+    'the cameras',
+  );
+  assert.match(box.textContent, /those pointing at 59\.400, 24\.700 first/);
+  button(box, 'Show 8 more').click();
+  await settle(() => box.querySelectorAll('figure').length === 12, 'the rest');
+  assert.match(box.textContent, /2 more in reach are on the 3D map\./);
+  assert.equal(button(box, 'Show 8 more'), undefined);
+
+  // Another place starts afresh, and says so when it has none.
+  $('place-input').value = '-17.96, 122.24';
+  $('place-form').dispatchEvent(new Event('submit', { cancelable: true }));
+  await settle(() => /-17\.960, 122\.240/.test(box.textContent), 'the next');
+  assert.equal(box.open, false);
+  box.open = true;
+  box.dispatchEvent(new Event('toggle'));
+  await settle(() => /No live public camera/.test(box.textContent), 'none');
+  assert.doesNotMatch(box.textContent, /View from space/);
+  goal('world').click();
+  assert.equal(box.hidden, true);
 });
 
 test('"Watch live" lists the fires with a live public camera in reach', async () => {

@@ -18,6 +18,7 @@
  */
 
 import { readCctvSources } from './cctv.js';
+import { isVideoFeedType } from './cctv/normalize.js';
 
 const ALERT_LIST =
   'https://cameras.alertcalifornia.org/public-camera-data/all_cameras-v3.json';
@@ -108,6 +109,8 @@ export function mapRoadside(sources) {
   const out = [];
   for (const source of Array.isArray(sources) ? sources : []) {
     if (!source?.id || !finite(source.lat) || !finite(source.lon)) continue;
+    // Moving video without a still picture plays on the 3D map only.
+    if (isVideoFeedType(source.feedType) && !source.snapshotUrl) continue;
     const known = source.headingConfidence === 'high';
     out.push({
       id: String(source.id),

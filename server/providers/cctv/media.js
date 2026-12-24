@@ -433,6 +433,21 @@ export async function fetchCctvMediaUpstream(
 }
 
 /**
+ * A clock reading without a zone, such as "12/24/2026 9:10 AM", as a time in
+ * milliseconds; null when it cannot be read.
+ */
+function zonedTime(text, timeZone) {
+  const wall = Date.parse(`${text} UTC`);
+  if (!Number.isFinite(wall)) return null;
+  const aheadOfUtc = (at) =>
+    Date.parse(
+      `${new Date(at).toLocaleString('en-US', { timeZone, hourCycle: 'h23' })} UTC`,
+    ) - at;
+  // Twice, so that it is right on the days the clocks change as well.
+  return wall - aheadOfUtc(wall - aheadOfUtc(wall));
+}
+
+/**
  * Fetch and decode a TxDOT ITS / TransGuide snapshot.
  *
  * TxDOT returns JSON with a base64-encoded JPEG in `snippet`, rather than
@@ -501,7 +516,14 @@ export async function fetchTxdotSnapshot(
     const body = Buffer.from(snippet, 'base64');
     if (body.length < 4 || body.length > maxBytes) return null;
     if (body[0] !== 0xff || body[1] !== 0xd8 || body[2] !== 0xff) return null;
-    return { ok: true, body, contentType: 'image/jpeg' };
+    // Each district writes its own local time, and El Paso is an hour behind.
+    const takenAt = zonedTime(
+      payload.timestampFormatted,
+      parsed.searchParams.get('districtCode') === 'ELP'
+        ? 'America/Denver'
+        : 'America/Chicago',
+    );
+    return { ok: true, body, contentType: 'image/jpeg', takenAt };
   } catch {
     return null;
   } finally {
@@ -673,7 +695,8 @@ export async function fetchCctvImageFromUpstream(
     }
     const body = await readCappedResponseBytes(upstream, maxBytes);
     if (!body) return null;
-    return { ok: true, body, contentType };
+    const takenAt = Date.parse(upstream.headers.get('last-modified') ?? '');
+    return { ok: true, body, contentType, takenAt: takenAt || null };
   } catch {
     return null;
   } finally {

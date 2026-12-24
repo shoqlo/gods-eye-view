@@ -210,6 +210,50 @@ test('TxDOT loader fetches each configured district and ignores unknown codes', 
   }
 });
 
+test('TxDOT snapshot says when it was taken, in the local time of its district', async () => {
+  const takenAt = async (districtCode, timestampFormatted) => {
+    const frame = await fetchTxdotSnapshot(
+      `https://its.txdot.gov/its/DistrictIts/GetCctvSnapshotByIcdId?icdId=x&districtCode=${districtCode}`,
+      {
+        timeoutMs: 100,
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({ snippet: JPEG_B64, timestampFormatted }),
+          ),
+      },
+    );
+    return frame.takenAt && new Date(frame.takenAt).toISOString();
+  };
+  // Both were read at 15:14 UTC on a winter's day.
+  assert.equal(
+    await takenAt('ABL', '12/24/2026 9:14 AM'),
+    '2026-12-24T15:14:00.000Z',
+  );
+  assert.equal(
+    await takenAt('ELP', '12/24/2026 8:14 AM'),
+    '2026-12-24T15:14:00.000Z',
+  );
+  assert.equal(
+    await takenAt('ABL', '7/4/2026 11:05 PM'),
+    '2026-07-05T04:05:00.000Z',
+  );
+  // The clocks went forward at 2 AM that day, and back at 2 AM on the other.
+  assert.equal(
+    await takenAt('ABL', '3/8/2026 4:00 AM'),
+    '2026-03-08T09:00:00.000Z',
+  );
+  assert.equal(
+    await takenAt('ABL', '11/1/2026 12:30 AM'),
+    '2026-11-01T05:30:00.000Z',
+  );
+  assert.equal(
+    await takenAt('ABL', '11/1/2026 4:00 AM'),
+    '2026-11-01T10:00:00.000Z',
+  );
+  for (const unreadable of [undefined, '', 'yesterday'])
+    assert.equal(await takenAt('ABL', unreadable), null, String(unreadable));
+});
+
 test('TxDOT snapshot decodes JSON only from the official origin and only as JPEG', async () => {
   const jsonResponse = (body) =>
     new Response(JSON.stringify(body), {

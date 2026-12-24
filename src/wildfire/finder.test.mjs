@@ -21,6 +21,7 @@ import {
   stateCode,
   stateOptions,
   CSV_COLUMNS,
+  WORLD_VIEW,
   toCsv,
   toggleWatch,
   withGoal,
@@ -301,11 +302,11 @@ test('state codes and the state menu come from the feed', () => {
 
 test('the globe link opens fire mode at the fire', () => {
   const link = globeLink(zones[0].centroid, { altitudeM: fireAltitudeM(zones[0]) });
-  assert.match(link, /^\/#v=2&lat=39\.\d{4}&lon=-121\.8000&alt=\d+&heading=0&pitch=-60&l=w\.2\.k$/);
+  assert.match(link, /^\/\?map#v=2&lat=39\.\d{4}&lon=-121\.8000&alt=\d+&heading=0&pitch=-60&l=w\.2\.k$/);
   // Where a public camera is in reach, the cameras come on as well.
   assert.match(globeLink(zones[0].centroid, { cameras: 2 }), /&l=w\.2\.k\.c$/);
   assert.match(globeLink(zones[0].centroid, { cameras: 0 }), /&l=w\.2\.k$/);
-  assert.equal(globeLink(null), '/');
+  assert.equal(globeLink(null), '/?map');
   const alt = fireAltitudeM(zones[0]);
   assert.ok(alt >= 20_000 && alt <= 600_000);
   assert.equal(fireAltitudeM({}), 60_000);
@@ -316,7 +317,7 @@ test('the globe link has the fire in the middle of the picture', () => {
   for (const altitudeM of [20_000, 60_000, 600_000, 3_000_000])
     for (const lat of [-41, 0, 39.95, 66]) {
       const view = new URLSearchParams(
-        globeLink({ lat, lon: 10 }, { altitudeM }).slice(2),
+        globeLink({ lat, lon: 10 }, { altitudeM }).split('#')[1],
       );
       // Stand where the link says and walk along the line of sight, in the
       // plane of the meridian, until it meets the ground.
@@ -407,4 +408,26 @@ test('the globe overview frames every listed fire', () => {
   assert.ok(view.altitudeM > 400_000 && view.altitudeM < 6_000_000, `${view.altitudeM}`);
   assert.equal(rowsView([]), null);
   assert.equal(rowsView([{ zone: { centroid: null } }]), null);
+});
+
+test('fires all round the world get the whole Earth, from above most of them', () => {
+  const at = (lat, lon) => ({ zone: { centroid: { lat, lon } } });
+  // Most burn in Africa, either side of the equator. The middle of the map
+  // between the westernmost and the easternmost is elsewhere.
+  const view = rowsView([
+    at(9, -1),
+    at(8, 20),
+    at(-10, 25),
+    at(-12, 30),
+    at(-17, 178),
+    at(32, -10),
+  ]);
+  assert.ok(view.point.lon > 0 && view.point.lon < 45, `${view.point.lon}`);
+  assert.ok(Math.abs(view.point.lat) < 15, `${view.point.lat}`);
+  const link = new URLSearchParams(
+    globeLink(view.point, view).split('#')[1],
+  );
+  assert.equal(link.get('pitch'), '-90', 'a leaning view would show the sky');
+  assert.equal(Number(link.get('alt')), WORLD_VIEW.altitudeM);
+  assert.ok(Math.abs(Number(link.get('lat')) - view.point.lat) < 1e-3);
 });

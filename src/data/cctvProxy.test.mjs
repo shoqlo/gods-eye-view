@@ -55,6 +55,24 @@ test('CCTV upstream frame fetch returns a valid image response', async () => {
   assert.deepEqual(result?.body, Buffer.from([1, 2, 3]));
 });
 
+test('CCTV upstream frame fetch passes on when the picture was taken, if the operator says so', async () => {
+  const takenAt = async (headers) => {
+    const result = await fetchCctvImageFromUpstream('https://example.com/frame.jpg', {
+      timeoutMs: 100,
+      fetchImpl: async () => new Response(Uint8Array.from([1, 2, 3]), {
+        headers: { 'Content-Type': 'image/jpeg', ...headers },
+      }),
+    });
+    return result.takenAt;
+  };
+  assert.equal(
+    await takenAt({ 'Last-Modified': 'Thu, 24 Dec 2026 15:14:06 GMT' }),
+    Date.UTC(2026, 11, 24, 15, 14, 6),
+  );
+  assert.equal(await takenAt({}), null);
+  assert.equal(await takenAt({ 'Last-Modified': 'soon' }), null);
+});
+
 test('CCTV upstream frame fetch rejects a declared oversize body without draining it', async () => {
   const chunkBytes = 64 * 1024;
   let pulled = 0;

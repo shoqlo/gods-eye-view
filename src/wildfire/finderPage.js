@@ -43,6 +43,7 @@ import {
   geoBounds,
   geoFrameTimes,
   geostationaryFor,
+  WORLD_VIEW,
   globeLink,
   goalShows,
   historyBars,
@@ -79,6 +80,8 @@ const MAX_AREAS = 1000;
 /** NASA's data normally runs about three hours behind the satellites. */
 const LATE_MS = 8 * 3_600_000;
 const CAMERA_REFRESH_MS = 30_000;
+/** A picture older than this is no longer called live. */
+const OLD_PICTURE_MS = 60 * 60_000;
 // Fire areas the person follows: kept in this browser, matched by id or place.
 const AREA_WATCH_KEY = 'gev.fire-watch.areas';
 const WEATHER_URL = '/api/fire-weather';
@@ -97,6 +100,8 @@ const WATCH_KEY = 'gev.fire-watch.watched';
 const IMAGERY = Object.freeze({
   gibs: 'https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi',
   maxCameras: 4,
+  /** What the server gives at most. */
+  allCameras: 12,
   width: 800,
   height: 560,
   days: 9,
@@ -186,6 +191,7 @@ const el = {
   placeChoices: $('place-choices'),
   placeNote: $('place-note'),
   weather: $('weather'),
+  placeCams: $('place-cams'),
   refine: $('refine'),
   refineCount: $('refine-count'),
   q: $('q'),
@@ -852,6 +858,7 @@ function render() {
   showCountries();
   drawStatus();
   drawWeather();
+  drawPlaceCameras();
   drawWatchAlert();
   renderAreas(shows);
 
@@ -871,7 +878,7 @@ function render() {
       );
   el.openGlobe.href = view
     ? globeLink(view.point, { altitudeM: view.altitudeM })
-    : '/';
+    : globeLink(WORLD_VIEW.point, WORLD_VIEW);
 
   if (!payload) {
     el.summary.textContent = loadFailed ? '' : 'Loading…';
@@ -1965,80 +1972,138 @@ function outlinePoints(zone, bounds) {
     .join(' ');
 }
 
+/** Cameras in reach of a point, or null when no list could be read. */
+async function camerasNear(point, limit) {
+  try {
+    const response = await ask(
+      `${CAMERAS_URL}?lat=${point.lat.toFixed(4)}&lon=${point.lon.toFixed(4)}&limit=${limit}`,
+      { headers: { accept: 'application/json' } },
+    );
+    const answer = response.ok ? await response.json() : null;
+    return Array.isArray(answer?.cameras) ? answer : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * The nearest live public cameras to a point, those facing it first. Frames
- * refresh every 30 s while the view is on screen.
+ * The nearest live public cameras to a point, those facing it first. Pictures
+ * refresh every 30 s while they are in view, and every 10 s for the one that
+ * fills the screen. `place` is the name of a place looked at without a fire.
  */
-async function showCameras(point, host, note) {
+async function showCameras(point, host, note, place = '') {
+  const what = place || 'the fire';
   host.textContent = '';
   if (!point || !finite(point.lat) || !finite(point.lon)) {
     note.textContent =
       'This fire has no published position, so nearby cameras cannot be found.';
     return;
   }
-  let answer = null;
-  try {
-    const response = await ask(
-      `${CAMERAS_URL}?lat=${point.lat.toFixed(4)}&lon=${point.lon.toFixed(4)}&limit=${IMAGERY.maxCameras}`,
-      { headers: { accept: 'application/json' } },
-    );
-    if (response.ok) answer = await response.json();
-  } catch {
-    answer = null;
-  }
-  if (!Array.isArray(answer?.cameras)) {
+  const answer = await camerasNear(point, IMAGERY.maxCameras);
+  if (!answer) {
     note.textContent =
       'Live cameras are unavailable right now: no camera list could be read.';
     return;
   }
   if (!answer.cameras.length) {
-    note.textContent =
-      'No live public camera is in reach (60 km for mountain lookouts, 25 km for road cameras). Cameras exist only where an operator publishes them, so use View from space instead.';
+    note.textContent = `No live public camera is in reach (60 km for mountain lookouts, 25 km for road cameras). Cameras exist only where an operator publishes them.${place ? '' : ' View from space works everywhere.'}`;
     return;
   }
-  note.textContent =
-    'Public cameras in reach, those pointing at the fire first. Road cameras mostly show road: look for smoke on the horizon. Pictures refresh every 30 seconds while this is open.';
-  const views = answer.cameras.map((camera) => cameraView(camera, host));
-  const refresh = () => {
-    for (const view of views) view();
+  note.textContent = `Live pictures, not video, those pointing at ${what} first. A mountain lookout sends a new one every few seconds, a road camera every few minutes. Road cameras mostly show road: look for smoke on the horizon. Click a picture to fill the screen.`;
+  const views = new Map();
+  const add = (cameras) => {
+    for (const camera of cameras) {
+      if (views.has(camera.id)) continue;
+      const view = cameraView(camera, host, what);
+      views.set(camera.id, view);
+      view.refresh();
+    }
   };
-  refresh();
+  add(answer.cameras);
+  let ticks = 0;
   const timer = setInterval(() => {
-    if (!host.isConnected) clearInterval(timer);
-    else if (!document.hidden) refresh();
-  }, CAMERA_REFRESH_MS);
+    if (!host.isConnected) return clearInterval(timer);
+    ticks += 1;
+    if (document.hidden || host.closest('details')?.open === false)
+      return undefined;
+    for (const view of views.values())
+      if (view.isLarge() || ticks % 3 === 0) view.refresh();
+    return undefined;
+  }, CAMERA_REFRESH_MS / 3);
+
+  const rest = Math.min(answer.total, IMAGERY.allCameras) - views.size;
+  if (rest <= 0) return;
+  const more = make('button', '', `Show ${rest} more`);
+  more.type = 'button';
+  more.addEventListener('click', async () => {
+    more.disabled = true;
+    const all = await camerasNear(point, IMAGERY.allCameras);
+    more.disabled = false;
+    if (!all) return;
+    add(all.cameras);
+    const left = all.total - views.size;
+    more.replaceWith(
+      make(
+        'p',
+        'cam-note',
+        left > 0
+          ? `${left} more in reach are on the 3D map.`
+          : 'These are all the cameras in reach.',
+      ),
+    );
+  });
+  host.after(more);
 }
 
-/** One camera; returns the function that loads its next picture. */
-function cameraView(camera, host) {
+/** How old a picture is, in words, and whether that is too old to be live. */
+function pictureAge(taken) {
+  const at = Date.parse(taken ?? '');
+  if (!finite(at)) return null;
+  const old = Date.now() - at > OLD_PICTURE_MS;
+  return { old, text: `${old ? 'old picture, ' : ''}taken ${ago(at)}` };
+}
+
+/** One camera, with the function that loads its next picture. */
+function cameraView(camera, host, what) {
   const figure = make('figure', 'cam');
   const img = document.createElement('img');
-  img.alt = `Camera ${camera.name}, ${Math.round(camera.km)} km from the fire`;
+  img.alt = `Camera ${camera.name}, ${Math.round(camera.km)} km from ${what}`;
+  const open = make('button');
+  open.type = 'button';
+  open.title = 'Fill the screen, and back';
+  open.appendChild(img);
+  open.addEventListener('click', () => {
+    if (figure.classList.toggle('large')) refresh();
+  });
   const off = make('p', 'cam-off', 'Loading the picture…');
   const caption = document.createElement('figcaption');
   caption.appendChild(make('strong', '', camera.name));
   const facts = [`${number(camera.km, camera.km < 10 ? 1 : 0)} km away`];
-  if (camera.facing === true) facts.push('pointing at the fire');
+  if (camera.facing === true) facts.push(`pointing at ${what}`);
   if (camera.facing === false) facts.push('pointing elsewhere');
+  const lookout = camera.kind === 'lookout';
   facts.push(
-    camera.kind === 'lookout' ? 'mountain lookout' : 'road or public camera',
+    lookout ? 'mountain lookout' : 'road or public camera',
     camera.credit,
   );
   caption.appendChild(make('span', '', ` · ${facts.join(' · ')}`));
-  figure.append(img, off, caption);
+  // A lookout writes the time in the picture itself.
+  const age = make('span');
+  caption.appendChild(age);
+  figure.append(open, off, caption);
   host.appendChild(figure);
   const show = (ok) => {
-    img.hidden = !ok;
+    open.hidden = !ok;
     off.hidden = ok;
     if (!ok) off.textContent = 'This camera is not answering right now.';
   };
-  img.hidden = true;
+  open.hidden = true;
   img.addEventListener('load', () => show(true));
   img.addEventListener('error', () => show(false));
   let objectUrl = '';
-  return async () => {
+  async function refresh() {
     const url = `${camera.frame}?t=${Date.now()}`;
-    if (camera.kind === 'lookout') {
+    if (lookout) {
       img.src = url;
       return;
     }
@@ -2051,15 +2116,49 @@ function cameraView(camera, host) {
         response.headers.get('x-cctv-source') !== 'upstream-image'
       )
         throw new Error('no picture');
+      const taken = pictureAge(response.headers.get('x-cctv-taken'));
+      age.textContent = taken ? ` · ${taken.text}` : '';
+      age.className = taken?.old ? 'old' : '';
       const next = URL.createObjectURL(await response.blob());
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       objectUrl = next;
       img.src = next;
     } catch {
+      figure.classList.remove('large');
       show(false);
     }
-  };
+  }
+  return { refresh, isLarge: () => figure.classList.contains('large') };
 }
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape')
+    document.querySelector('.cam.large')?.classList.remove('large');
+});
+
+/**
+ * The cameras near the chosen place, whether or not something burns there.
+ * They load when somebody opens them, and start afresh for another place.
+ */
+function drawPlaceCameras() {
+  const box = el.placeCams;
+  box.hidden = !nearPlace();
+  const { lat, lon, label } = criteria.place ?? {};
+  const key = box.hidden ? '' : `${lat},${lon}`;
+  if (box.dataset.place === key) return;
+  box.dataset.place = key;
+  box.open = false;
+  box.replaceChildren(make('summary', '', `Live cameras near ${label}`));
+}
+
+el.placeCams.addEventListener('toggle', () => {
+  const box = el.placeCams;
+  if (!box.open || box.childElementCount > 1) return;
+  const note = make('p', 'cam-note', 'Looking for cameras in reach…');
+  const cams = make('div', 'cams');
+  box.append(note, cams);
+  showCameras(criteria.place, cams, note, criteria.place.label);
+});
 
 const ORBIT = Object.freeze({
   width: 640,
@@ -2512,10 +2611,7 @@ async function refreshList() {
 export function start() {
   setUpControls();
   wireControls();
-  el.globeHome.href = globeLink(
-    { lat: 39, lon: -98 },
-    { altitudeM: 5_500_000 },
-  );
+  el.globeHome.href = globeLink(WORLD_VIEW.point, WORLD_VIEW);
   loadAreas();
   render();
   refreshList();
