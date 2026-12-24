@@ -150,6 +150,7 @@ export function createLifecycle({
       clearRuntimeState();
       layerState._enabled = false;
       layerState._activeCameraId = null;
+      layerState._activeCameraChosen = false;
       layerState._autoHopSuspended = false;
       layerState._lastHopAt = 0;
       layerState._lastViewContext = '';
@@ -507,8 +508,14 @@ export function createLifecycle({
           );
         return Boolean(coverage && layerState._recordById.has(coverage[1]));
       });
-      if (!layerState._activeCameraId && layerState._records.length) {
-        layerState._activeCameraId = layerState._records[0].camera.id;
+      // Until somebody picks a camera, start with the one nearest the view:
+      // the first of the catalog may be on another continent.
+      const chosen =
+        layerState._activeCameraChosen && layerState._activeCameraId;
+      if (!chosen && layerState._records.length) {
+        layerState._activeCameraId =
+          parts.navigation.nearestCameraIdToViewer() ??
+          layerState._records[0].camera.id;
         layerState._autoHopSuspended = false;
       }
       const activeRecord = parts.selection.getActiveRecord();
@@ -628,6 +635,7 @@ export function createLifecycle({
       layerState._viewer = null;
       layerState._enabled = false;
       layerState._activeCameraId = null;
+      layerState._activeCameraChosen = false;
       layerState._autoHopSuspended = false;
       // Clear existing subscribers rather than replacing the Set —
       // replacing would silently orphan any unsubscribe() closures

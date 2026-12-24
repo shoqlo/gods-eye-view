@@ -524,7 +524,11 @@ export function scoreZone(zone, context = {}) {
     reasons.push(`wind ${wind.speedMs.toFixed(1)} m/s`);
   }
   if (ageHours !== null && ageHours > 24) {
-    reasons.push(`perimeter not updated for ${Math.round(ageHours)} h`);
+    const age =
+      ageHours < 72
+        ? `${Math.round(ageHours)} h`
+        : `${Math.round(ageHours / 24)} days`;
+    reasons.push(`perimeter not updated for ${age}`);
   }
   if (!reasons.length) reasons.push('no acute signal in the current record');
 

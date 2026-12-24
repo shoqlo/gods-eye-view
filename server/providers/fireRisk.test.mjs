@@ -28,6 +28,16 @@ function perimeterRow(overrides = {}) {
   };
 }
 
+/** Detections as `/api/firms` holds them. */
+const detection = (lat, lon) => ({
+  lat,
+  lon,
+  frp: 12,
+  confidence: 'nominal',
+  acqDate: '2026-10-27',
+  acqTime: '1100',
+});
+
 /** A 2x2 GFS grid: u = 3 m/s eastward, v = 4 m/s northward everywhere. */
 function windBytes() {
   const values = new Float32Array([3, 3, 3, 3, 4, 4, 4, 4]);
@@ -495,4 +505,60 @@ test('a long ring is downsampled to a bounded outline, tail included', () => {
   assert.equal(last[0], Number(ring[719].split(' ')[0]));
   assert.equal(last[1], Number(ring[719].split(' ')[1]));
   assert.equal(perimeterOutline([[ring.slice(0, 2)]]), null);
+});
+
+test('old records with no heat are left out, unless asked for', async () => {
+  const DAY = 86_400_000;
+  const at = (west, south) => [
+    [
+      [
+        [west, south],
+        [west + 1, south],
+        [west + 1, south + 1],
+        [west, south + 1],
+      ],
+    ],
+  ];
+  const old = { updatedTime: NOW - 60 * DAY };
+  const siblings = fakeSiblings({
+    rows: [
+      perimeterRow(),
+      perimeterRow({ stableId: 'OLD', ...old, polygons: at(-110, 40) }),
+      perimeterRow({ stableId: 'OLD-HOT', ...old, polygons: at(-100, 40) }),
+    ],
+  });
+  const readDetections = async () => ({
+    at: NOW,
+    stale: false,
+    fires: [detection(40.5, -99.5), detection(20, 20)],
+  });
+  const handler = mount(plugin(siblings, { readDetections }));
+  const now = (await call(handler)).json;
+  assert.deepEqual(now.zones.map(({ id }) => id).sort(), ['OLD-HOT', 'TEST-1']);
+  assert.equal(now.counts.scored, 2);
+  assert.equal(now.counts.old, 1);
+  assert.deepEqual(now.conditions.heat, {
+    status: 'ok',
+    fetchedAt: NOW,
+    stale: false,
+  });
+  assert.deepEqual(now.zones.find(({ id }) => id === 'OLD-HOT').heat, {
+    lastSeenAt: NOW - 3_600_000,
+    detections: 1,
+    strongestMw: 12,
+  });
+
+  const all = (await call(handler, { url: '/api/fire-risk?old=1' })).json;
+  assert.equal(all.zones.length, 3);
+  assert.equal(all.zones.find(({ id }) => id === 'OLD').active, false);
+
+  // Without satellite data the reports alone decide, and the answer says so.
+  const blind = await call(
+    mount(plugin(siblings, { readDetections: async () => null })),
+  );
+  assert.deepEqual(
+    blind.json.zones.map(({ id }) => id),
+    ['TEST-1'],
+  );
+  assert.deepEqual(blind.json.conditions.heat, { status: 'unavailable' });
 });

@@ -37,12 +37,14 @@ export const SORT_IDS = Object.freeze([
   'size',
   'activity',
   'change',
+  'weather',
 ]);
 
 /** Orders that apply to satellite fire areas. */
 export const AREA_SORT_IDS = Object.freeze([
   'activity',
   'change',
+  'weather',
   'distance',
   'newest',
 ]);
@@ -186,8 +188,11 @@ const FIRE_WEATHER_LABELS = Object.freeze({
 
 /** The globe link's layer codes: active fires (w), perimeters (2), wind (k). */
 const FIRE_MODE_LAYERS = 'w.2.k';
+/** Live public cameras, added where there is one in reach. */
+const CAMERA_LAYER = 'c';
 const LAYER_STATE_VERSION = 2;
 
+const EARTH_RADIUS_KM = 6371;
 const MAX_QUERY_CHARS = 80;
 const MAX_PLACE_CHARS = 120;
 const MAX_WATCHED = 500;
@@ -212,6 +217,7 @@ export function defaultCriteria() {
     minBand: '',
     minAcres: 0,
     hideContainedPct: 0,
+    old: false,
     place: null,
     radiusKm: DEFAULT_RADIUS_KM,
     sort: 'activity',
@@ -253,6 +259,7 @@ export function refinementCount(criteria) {
   if (criteria.minPower > 0) count += 1;
   if (criteria.status) count += 1;
   if (criteria.permanent) count += 1;
+  if (criteria.old) count += 1;
   return count;
 }
 
@@ -297,7 +304,7 @@ export function distanceKm(a, b) {
     Math.cos(a.lat * radians) *
       Math.cos(b.lat * radians) *
       Math.sin(dLon / 2) ** 2;
-  return 6371 * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
+  return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
 }
 
 function validPoint(point) {
@@ -389,6 +396,12 @@ function bandFloor(bands, minBand) {
 /* -------------------------------------------------------------- finding */
 
 /**
+ * An incident nobody has updated for a week and where satellites see no heat.
+ * The feed keeps such records for months (see `incidentHeat.js`).
+ */
+export const isOldRecord = (zone) => zone?.active === false;
+
+/**
  * Apply a goal and its refinements to the ranked list.
  *
  * Missing data is handled the same way every time, and the page says so:
@@ -416,6 +429,10 @@ export function findFires(zones, criteria, context = {}) {
       place && validPoint(zone.centroid)
         ? distanceKm(place, zone.centroid)
         : null;
+
+    // Records that nothing says still burn. A fire you watch stays in sight.
+    if (isOldRecord(zone) && !criteria.old && criteria.goal !== 'watched')
+      continue;
 
     // The goal.
     if (
@@ -518,14 +535,16 @@ const SORT_TEXT = Object.freeze({
 
 /**
  * One sentence saying what is on screen, e.g.
- * "6 of 77 fires · within 100 km of Redding, California · High or above · nearest first".
+ * "6 of 77 active US incidents · within 100 km of Redding, California · nearest first".
  */
 export function describeView(criteria, { shown, total, bands } = {}) {
+  const what = criteria.old
+    ? plural(total, 'US incident')
+    : plural(total, 'active US incident');
   const parts = [
-    shown === total
-      ? `${plural(total, 'fire')} burning now`
-      : `${shown.toLocaleString('en-US')} of ${plural(total, 'fire')}`,
+    shown === total ? what : `${shown.toLocaleString('en-US')} of ${what}`,
   ];
+  if (criteria.old) parts.push('old records included');
   if (criteria.goal === 'near' && criteria.place)
     parts.push(
       `within ${radiusText(criteria.radiusKm)} of ${criteria.place.label || 'the chosen place'}`,
@@ -554,9 +573,9 @@ export function describeView(criteria, { shown, total, bands } = {}) {
 
 /** What to say when nothing matches, specific to what was asked. */
 export function emptyHint(criteria, { total } = {}) {
-  if (!total) return 'The incident feed reports no active fire right now.';
+  if (!total) return 'No US incident is active right now.';
   if (criteria.goal === 'near' && !criteria.place)
-    return 'Type a town, an address or coordinates above, or use your location.';
+    return 'Type a town or coordinates above, or use your location.';
   const refined = refinementCount(criteria) > 0;
   const tail = refined ? ' Or clear the filters you set.' : '';
   switch (criteria.goal) {
@@ -621,7 +640,12 @@ export function describeWeatherTrend(trend) {
   const words = { rising: 'Rising', falling: 'Falling', steady: 'Steady' };
   const word = words[trend.direction];
   if (!word) return '';
-  const change = finite(trend.changePct) ? ` ${signed(trend.changePct)}` : '';
+  // Steady is a change too small to matter, which can be a large share of a
+  // tiny index: no percentage then.
+  const change =
+    trend.direction !== 'steady' && finite(trend.changePct)
+      ? ` ${signed(trend.changePct)}`
+      : '';
   return `${word}${change}: worst hour ahead ${Math.round(trend.nextPeakFfwi)} of 100, against ${Math.round(trend.pastPeakFfwi)} in the last 24 hours.`;
 }
 
@@ -664,6 +688,7 @@ export function encodeCriteria(criteria) {
   if (criteria.minPower > 0) params.set('mw', String(criteria.minPower));
   if (criteria.status) params.set('stat', criteria.status);
   if (criteria.permanent) params.set('perm', '1');
+  if (criteria.old) params.set('old', '1');
   if (criteria.sort !== goal.sort) params.set('sort', criteria.sort);
   const text = params.toString();
   return text ? `?${text}` : '';
@@ -723,27 +748,45 @@ export function decodeCriteria(search, context = {}) {
   const status = params.get('stat');
   if (AREA_STATUSES.includes(status)) criteria.status = status;
   criteria.permanent = params.get('perm') === '1';
+  criteria.old = params.get('old') === '1';
   const sort = params.get('sort');
   if (SORT_IDS.includes(sort)) criteria.sort = sort;
   return criteria;
 }
 
+/** How far the globe's view leans from straight down, so the land has depth. */
+const TILT_DEG = 30;
+
+/**
+ * The latitude the globe's camera stands at to have a point in the middle of
+ * its picture. It looks north and leans forward, so it stands south of it.
+ */
+function standingLat(point, altitudeM) {
+  const tilt = (TILT_DEG * Math.PI) / 180;
+  const height = 1 + altitudeM / 1000 / EARTH_RADIUS_KM;
+  const back = Math.asin(height * Math.sin(tilt)) - tilt;
+  return Math.max(-89, point.lat - (back * 180) / Math.PI);
+}
+
 /**
  * A link that opens the 3D globe on a point with only the fire layers on:
- * active fires, fire perimeters and wind.
+ * active fires, fire perimeters and wind, plus cameras where there are any.
  */
-export function globeLink(point, { altitudeM = 120_000 } = {}) {
+export function globeLink(point, { altitudeM = 120_000, cameras = 0 } = {}) {
   if (!validPoint(point)) return '/';
+  const altitude = clampNumber(altitudeM, 5_000, 3_000_000);
   const params = new URLSearchParams({
     v: String(LAYER_STATE_VERSION),
-    lat: point.lat.toFixed(4),
+    lat: standingLat(point, altitude).toFixed(4),
     lon: point.lon.toFixed(4),
-    alt: String(Math.round(clampNumber(altitudeM, 5_000, 3_000_000))),
+    alt: String(Math.round(altitude)),
     heading: '0',
-    pitch: '-60',
+    pitch: String(TILT_DEG - 90),
   });
   // `l` lists exactly the layers to show; every other layer is left off.
-  return `/#${params.toString()}&l=${FIRE_MODE_LAYERS}`;
+  const layers =
+    cameras > 0 ? [FIRE_MODE_LAYERS, CAMERA_LAYER] : [FIRE_MODE_LAYERS];
+  return `/#${params.toString()}&l=${layers.join('.')}`;
 }
 
 /** A camera height that frames a fire's perimeter, in metres. */
@@ -973,6 +1016,11 @@ export function sortAreaRows(rows, sort, hasPlace) {
     const gained = (row) =>
       (row.area.powerMw ?? 0) - (row.area.powerPrevMw ?? 0);
     sorted.sort((a, b) => by(gained)(a, b) || power(a, b));
+  } else if (order === 'weather') {
+    const level = ({ area: { weather } }) =>
+      weather ? FIRE_WEATHER_LEVELS.indexOf(weather.danger) : null;
+    const index = (row) => row.area.weather?.nextPeakFfwi;
+    sorted.sort((a, b) => by(level)(a, b) || by(index)(a, b) || power(a, b));
   } else sorted.sort(power);
   return sorted;
 }
@@ -1072,9 +1120,27 @@ export function areaFacts(area, { now, distanceKm: distance } = {}) {
   return parts.join(' · ');
 }
 
+/**
+ * The fire weather over an area, in a line of its own. Not part of the status:
+ * that is what the fire did, this is what the air will be like.
+ */
+export function areaWeatherText(weather) {
+  if (!FIRE_WEATHER_LEVELS.includes(weather?.danger)) return '';
+  const change = finite(weather.changePct)
+    ? ` ${signed(weather.changePct)}`
+    : '';
+  const trend = {
+    rising: `, rising${change}`,
+    falling: `, falling${change}`,
+    steady: ', steady',
+  }[weather.direction];
+  return `Fire weather next 24 h: ${FIRE_WEATHER_LABELS[weather.danger]}${trend ?? ''}`;
+}
+
 const AREA_SORT_TEXT = Object.freeze({
   activity: 'most powerful first',
   change: 'most power gained first',
+  weather: 'most dangerous weather ahead first',
   distance: 'nearest first',
   newest: 'newest first',
 });
@@ -1129,15 +1195,17 @@ export function describeAreasView(criteria, { shown, total } = {}) {
 }
 
 /** What to say when no fire area matches. */
-export function areaEmptyHint(criteria, { total } = {}) {
+export function areaEmptyHint(criteria, { total, camerasKnown = true } = {}) {
   if (total === 0)
     return 'No satellite fire detections are available right now.';
   if (criteria.goal === 'near' && !criteria.place)
-    return 'Type a town, an address or coordinates above, or use your location.';
+    return 'Type a town or coordinates above, or use your location.';
   if (criteria.goal === 'watched')
     return refinementCount(criteria) > 0
       ? 'None of the fires you follow matches these filters. Clear them to see them all.'
       : 'You are not following any fire area yet. Open one and press Watch to keep it here.';
+  if (criteria.goal === 'cameras' && !camerasKnown)
+    return 'The camera lists are still loading. That takes up to a minute after the server has started; this page looks again by itself.';
   if (refinementCount(criteria) > 0)
     return 'No fire area matches these filters. Clear them to see more.';
   if (criteria.goal === 'near') {
@@ -1310,13 +1378,21 @@ export const AREA_CSV_COLUMNS = Object.freeze([
   'east',
   'cameras_in_reach',
   'distance_km',
+  'weather_class',
+  'weather_index',
+  'weather_index_prev',
+  'weather_change_pct',
+  'weather_run_utc',
   'data_time_utc',
   'generated_utc',
   'method_version',
 ]);
 
 /** Fire areas as CSV, in the order given, each row explaining itself. */
-export function areasToCsv(rows, { generatedAt, dataTime, version } = {}) {
+export function areasToCsv(
+  rows,
+  { generatedAt, dataTime, version, weatherRun } = {},
+) {
   const lines = [AREA_CSV_COLUMNS.join(',')];
   rows.forEach((row, index) => {
     const area = row.area;
@@ -1349,6 +1425,11 @@ export function areasToCsv(rows, { generatedAt, dataTime, version } = {}) {
         area.bounds?.east ?? null,
         finite(area.cameras) ? area.cameras : null,
         round(row.distanceKm, 1),
+        area.weather?.danger ?? '',
+        area.weather?.nextPeakFfwi ?? null,
+        area.weather?.pastPeakFfwi ?? null,
+        area.weather?.changePct ?? null,
+        area.weather ? (weatherRun ?? '') : '',
         isoOrEmpty(dataTime),
         isoOrEmpty(generatedAt),
         version ?? '',

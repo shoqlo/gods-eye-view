@@ -9,6 +9,7 @@ import { createRecentImageryPanel } from '../ui/recentImagery.js';
 import { initFireWatchPanel } from '../ui/fireWatch.js';
 import { initGevVoiceCommands } from '../voice/gevRealtime.js';
 import { installViews, isEmbeddedInline } from './embed.js';
+import { isHostedServer } from './hostedServer.js';
 import { installScopeMask, destroyScopeMask } from '../scopeMask.js';
 import { installLayerReleaseTrim } from '../sceneCommandRelease.js';
 import {
@@ -221,6 +222,9 @@ export function createApplicationTools({
     voiceCommands.stop({ removeUi: true });
     if (window.__gevVoiceCommands === voiceCommands)
       delete window.__gevVoiceCommands;
+  });
+  void isHostedServer({ signal }).then((hosted) => {
+    if (hosted && !signal?.aborted) voiceCommands.stop({ removeUi: true });
   });
   debug.voiceCommands = voiceCommands;
   defer(

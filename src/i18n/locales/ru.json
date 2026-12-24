@@ -3346,7 +3346,7 @@
   "WHAT THE SCORE MEANS": "ЧТО ЗНАЧИТ ОЦЕНКА",
   "Confidence says how much of the record the score had. Missing behaviour or containment caps it.": "Уверенность показывает, сколько данных было у оценки. Отсутствие поведения или локализации ограничивает её.",
   "No incident meets this filter. Clear the search or widen the band.": "Ни один пожар не соответствует фильтру. Очистите поиск или расширьте уровень.",
-  "Every fire burning now, ranked by how much attention it warrants. Click one to see why. WATCH keeps it in this list.": "Все пожары, горящие сейчас, упорядочены по тому, насколько они требуют внимания. Нажмите на пожар, чтобы понять причину оценки. ОТСЛЕЖИВАТЬ сохраняет его в списке.",
+  "Active US fires, ranked by how much attention they warrant. Click one to see why. WATCH keeps it in this list.": "Действующие пожары в США, упорядоченные по тому, насколько они требуют внимания. Нажмите на пожар, чтобы понять причину оценки. ОТСЛЕЖИВАТЬ сохраняет его в списке.",
   "Watch and up": "Наблюдение и выше",
   "Elevated and up": "Повышенный и выше",
   "High and up": "Высокий и выше",

@@ -6,6 +6,7 @@ import {
   areaFacts,
   areaName,
   areaStatusText,
+  areaWeatherText,
   areasToCsv,
   countryOptions,
   decodeCriteria,
@@ -297,9 +298,21 @@ test('area filters survive a shared link', () => {
 });
 
 test('the CSV explains itself and cannot run as a formula', () => {
+  const weather = {
+    danger: 'very_high',
+    direction: 'rising',
+    changePct: 24,
+    pastPeakFfwi: 45.1,
+    nextPeakFfwi: 55.9,
+  };
   const csv = areasToCsv(
-    rows([KIMBERLEY, { ...NSW, place: { label: '=HYPERLINK("x")', country: 'A, B' } }], () => 12.34),
-    { generatedAt: NOW, dataTime: NOW - 3 * H, version: '2.0.0' },
+    rows([{ ...KIMBERLEY, weather }, { ...NSW, place: { label: '=HYPERLINK("x")', country: 'A, B' } }], () => 12.34),
+    {
+      generatedAt: NOW,
+      dataTime: NOW - 3 * H,
+      version: '2.0.0',
+      weatherRun: '2026-12-06T00:00:00.000Z',
+    },
   );
   const lines = csv.trimEnd().split('\r\n');
   assert.equal(lines.length, 3);
@@ -310,6 +323,56 @@ test('the CSV explains itself and cannot run as a formula', () => {
     lines[1],
     /^1,kimberley,"88 km E of Broome, Western Australia, Australia",Australia,fire,growing,293,-20,95,1179,300,20,15,40,2026-12-06T03:00:00.000Z,NOAA-21,90,/,
   );
-  assert.match(lines[1], /,12\.3,2026-12-06T03:00:00\.000Z,2026-12-06T06:00:00\.000Z,2\.0\.0$/);
+  assert.match(
+    lines[1],
+    /,12\.3,very_high,55\.9,45\.1,24,2026-12-06T00:00:00\.000Z,2026-12-06T03:00:00\.000Z,2026-12-06T06:00:00\.000Z,2\.0\.0$/,
+  );
+  // Without a forecast its columns are empty, the run included.
+  assert.match(lines[2], /,12\.3,,,,,,2026-12-06T03:00:00\.000Z,/);
   assert.match(lines[2], /^2,nsw,"'=HYPERLINK\(""x""\)","A, B",fire,quiet,,/);
+});
+
+test('the weather over a fire is one plain line, and an order of its own', () => {
+  const weather = (danger, direction, changePct, nextPeakFfwi = 50) => ({
+    danger,
+    direction,
+    changePct,
+    nextPeakFfwi,
+  });
+  assert.equal(
+    areaWeatherText(weather('very_high', 'rising', 24)),
+    'Fire weather next 24 h: Very high, rising +24%',
+  );
+  assert.equal(
+    areaWeatherText(weather('low', 'falling', -31)),
+    'Fire weather next 24 h: Low, falling −31%',
+  );
+  // A change within the noise gets no number.
+  assert.equal(
+    areaWeatherText(weather('high', 'steady', -9)),
+    'Fire weather next 24 h: High, steady',
+  );
+  assert.equal(
+    areaWeatherText(weather('high', 'unknown', null)),
+    'Fire weather next 24 h: High',
+  );
+  assert.equal(areaWeatherText(null), '');
+  assert.equal(areaWeatherText({ danger: 'constructor' }), '');
+
+  const list = [
+    area('none', 0, 0, { powerMw: 900 }),
+    area('strong', 0, 0, { powerMw: 500, weather: weather('high', 'steady', 0, 40) }),
+    area('worse', 0, 0, { powerMw: 5, weather: weather('high', 'steady', 0, 48) }),
+    area('worst', 0, 0, { powerMw: 1, weather: weather('extreme', 'steady', 0, 30) }),
+  ];
+  assert.deepEqual(
+    sortAreaRows(
+      list.map((entry) => ({ area: entry, distanceKm: null })),
+      'weather',
+      false,
+    ).map((row) => row.area.id),
+    ['worst', 'worse', 'strong', 'none'],
+  );
+  assert.equal(decodeCriteria('?sort=weather').sort, 'weather');
+  assert.equal(effectiveSort('weather', 'incidents', false), 'risk');
 });

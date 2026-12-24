@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Wildfire Watch finder at `/wildfire`: the front door of the hosted tool.
  *
  * One page that asks "what are you looking for?" and answers with a ranked,
@@ -122,9 +122,11 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   .skip:focus { left: 1rem; top: .5rem; background: var(--card); padding: .25rem .5rem; }
   .top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1rem; align-items: flex-end; }
   .lede { margin: .25rem 0 0; color: var(--dim); max-width: 38rem; }
-  .top-links { display: flex; gap: .875rem; font-size: .875rem; }
+  .top-links { display: flex; flex-wrap: wrap; gap: .25rem .875rem; font-size: .875rem; }
+  .top-links a { white-space: nowrap; }
   .status { margin: .75rem 0 1.25rem; color: var(--dim); font-size: .8125rem; font-variant-numeric: tabular-nums; }
   .status button { margin-left: .5rem; }
+  .status .warning { color: #ffd166; font-weight: 600; }
   section, .refine { margin-bottom: 1rem; }
   .goal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .5rem; }
   .goal {
@@ -187,6 +189,8 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   .why { color: #c2cfda; }
   .official { display: block; color: #ffd166; font-size: .8125rem; }
   .cams-near { display: block; color: var(--ok); font-size: .8125rem; }
+  .wx-line { display: block; color: #c2cfda; font-size: .8125rem; }
+  .wx-line::before { content: ""; display: inline-block; width: .55rem; height: .55rem; margin-right: .375rem; border-radius: 2px; background: var(--wx, var(--dim)); }
   .orbit { margin-bottom: .75rem; }
   .orbit .sat img { object-fit: contain; background: #000; }
   .live { display: block; color: var(--fire); font-size: .8125rem; font-weight: 600; }
@@ -251,7 +255,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   .sat-controls button:disabled { color: var(--line); cursor: default; }
   .sat-date { font-size: .8125rem; font-variant-numeric: tabular-nums; }
   .sat-controls label { display: flex; gap: .25rem; align-items: center; font-size: .8125rem; color: var(--dim); }
-  .cams { display: grid; gap: .5rem; margin: .5rem 0; }
+  .cams { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: .5rem; margin: .5rem 0; align-items: start; }
   .cam { margin: 0; border: 1px solid var(--line); border-radius: .5rem; overflow: hidden; background: #0d141a; }
   .cam img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: #05080b; }
   .cam figcaption { padding: .375rem .5rem; font-size: .75rem; color: var(--dim); }
@@ -273,7 +277,11 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   @media (max-width: 30rem) {
     body { padding: 1rem .75rem 2.5rem; }
     .band { flex: 1 0 100%; }
-    /* Compact goals so the list starts on the first screen. */
+    /* Compact, so the list starts on the first screen. */
+    .lede { display: none; }
+    .status { margin: .5rem 0 .875rem; }
+    .actions { font-size: .8125rem; }
+    .actions button { padding: .375rem .5rem; }
     .goal-grid { grid-template-columns: 1fr 1fr; gap: .375rem; }
     .goal { min-height: 0; padding: .5rem .625rem; }
     .goal-hint { display: none; }
@@ -344,9 +352,11 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
       <label data-for="incidents">Risk band<select id="band">${BAND_OPTIONS.map(option).join('')}</select></label>
       <label data-for="incidents">Size<select id="acres"></select></label>
       <label data-for="incidents">Containment<select id="cont"></select></label>
+      <label data-for="incidents" class="check"><input type="checkbox" id="old" />Also show old records<span id="old-count"></span></label>
       <label>Order<select id="sort"></select></label>
     </div>
     <p class="note" data-for="areas">Fire power is the heat a satellite measures as it passes over, in megawatts (MW). Most areas are small burns under 5 MW; a serious wildfire is usually over 100 MW, and the strongest on Earth reach a few thousand.</p>
+    <p class="note" data-for="incidents">An incident is shown when it was reported in the last 7 days, or when satellites saw heat inside its perimeter in the last 48 hours. The official feed keeps others for months: those are the old records.</p>
     <p class="note" data-for="incidents">How missing data is treated: a size filter hides fires with no reported size. The containment filter keeps fires that have no containment report, which is about half of them.</p>
   </details>
 
@@ -354,9 +364,9 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   <div class="bar">
     <div class="actions">
       <button type="button" id="clear" hidden>Clear filters</button>
-      <button type="button" id="copy-link">Copy link to this view</button>
+      <button type="button" id="copy-link">Copy link</button>
       <button type="button" id="download">Download CSV</button>
-      <a id="open-globe" href="/">Open on the 3D map</a>
+      <a id="open-globe" href="/">Show on the 3D map</a>
       <span id="flash" class="flash" role="status"></span>
     </div>
   </div>
@@ -404,7 +414,9 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
     </div></details>
 
     <details><summary>Fire weather, official alerts and cameras</summary><div>
-      <p><strong>Fire weather</strong> says how easily a fire could start and spread at a place in the next 24 hours, from humidity, temperature, wind and recent rain, and whether that is rising or falling against the last 24 hours, as a percentage. It is weather, not a forecast of any fire. We tested whether it predicts how a fire changes the next day and it did not do so reliably, so the page does not claim to.</p>
+      <p><strong>Fire weather</strong> says how easily a fire could start and spread at a place in the next 24 hours, from humidity, temperature, wind and recent rain, and whether that is rising or falling against the last 24 hours, as a percentage. Every fire in the list has it, and <em>Near a place</em> gives it for anywhere on land. It comes from NOAA's worldwide forecast, with one value for each 28 km.</p>
+      <p><strong>How far to trust it.</strong> We compared it with 2,600 weather stations on eight dates in 2025. Its class was the same as the station's 61% of the time and at most one class off 96% of the time. When it said rising, the station's index went up 78% of the time. It underrates the worst local winds, in canyons and over ridges: where a station measured 50 or more, it said 12 points too little on average.</p>
+      <p>It is weather, not a forecast of any fire. We checked 26,700 fires over five days in December 2026: those with rising fire weather burned harder the next day 30% of the time, those with steady weather 33%. So use it to know the conditions, not to guess which fire will grow.</p>
       <p><strong>Official</strong> lines show what the responsible fire service publishes for a fire within 25 km: its warning level, type, status and size, with a link. Today this covers New South Wales (Rural Fire Service); US fires have their own list. Elsewhere, look for your local authority.</p>
       <p><strong>Watch live</strong> lists fires with a public camera in reach: 60 km for mountain lookouts (ALERTCalifornia), 25 km for road and public webcams. Cameras that point at the fire come first when their direction is known. A camera that is switched off says so. Most of the world has no public camera near its fires.</p>
     </div></details>
@@ -456,7 +468,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
     </div></details>
 
     <details><summary>Sharing, exporting and your watchlist</summary><div>
-      <p><strong>Copy link to this view</strong> copies a link that opens the same choice, place and filters for anyone with a login. <em>Copy link to this fire</em>, inside a fire, does the same for one fire. <strong>Download CSV</strong> saves every fire that matches, not only those on screen, with the data time and method version on every row.</p>
+      <p><strong>Copy link</strong> copies a link that opens the same choice, place and filters for anyone with a login. <em>Copy link to this fire</em>, inside a fire, does the same for one fire. <strong>Download CSV</strong> saves every fire that matches, not only those on screen, with the data time and method version on every row.</p>
       <p>Your <strong>watchlist</strong> is kept in this browser. It does not follow your login to another computer, and nobody else can see it.</p>
     </div></details>
 
@@ -469,7 +481,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
         <li>US fires and perimeters: National Interagency Fire Center (WFIGS), public domain.</li>
         <li>Wind for the score: NOAA GFS, public domain.</li>
         <li>Infrastructure: OpenStreetMap contributors (ODbL 1.0).</li>
-        <li>Fire weather for a place: Open-Meteo (CC BY 4.0).</li>
+        <li>Fire weather: NOAA's Global Forecast System (public domain). Only when its files cannot be read, Open-Meteo (CC BY 4.0) stands in.</li>
         <li>Place search: GeoNames (geonames.org, CC BY 4.0), every town with more than 500 people.</li>
         <li>Location view: NASA GIBS satellite frames and ALERTCalifornia cameras (UC San Diego), loaded directly by your browser.</li>
       </ul>
@@ -477,7 +489,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
 
     <details><summary>Your login and what is recorded</summary><div>
       <p>Your login is yours alone; please do not share it. Click your name at the top to change how you sign in, to sign out everywhere, or to create a key that lets a script download the data.</p>
-      <p>To keep the service secure, the server records when each login signs in and from which network address, and deletes those records after 30 days. It does not record what you look at. The names of places you search for stay on this server. To give you the fire weather, it asks Open-Meteo's forecast service about the position, without your name. When you open a satellite view or a camera in California, your browser loads the picture directly from its publisher, who can see your network address. There is no advertising or tracking.</p>
+      <p>To keep the service secure, the server records when each login signs in and from which network address, and deletes those records after 30 days. It does not record what you look at. The names of places you search for stay on this server. Fire weather is worked out here from NOAA's public files; only when those cannot be read does the server ask Open-Meteo about the position, without your name. When you open a satellite view or a camera in California, your browser loads the picture directly from its publisher, who can see your network address. There is no advertising or tracking.</p>
     </div></details>
   </section>
 

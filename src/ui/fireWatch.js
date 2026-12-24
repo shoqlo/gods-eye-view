@@ -71,7 +71,7 @@ const BAND_FILTERS = Object.freeze([
  * because a card that fills the panel hides the fires it is explaining.
  */
 const INTRO_TEXT = msg(
-  'Every fire burning now, ranked by how much attention it warrants. Click one to see why. WATCH keeps it in this list.',
+  'Active US fires, ranked by how much attention they warrant. Click one to see why. WATCH keeps it in this list.',
 );
 
 /** What the four components mean, in the order the score weighs them. */

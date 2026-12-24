@@ -404,6 +404,9 @@ test('the machine owner’s doors stay shut, however they are spelled', async (t
       target,
     );
   assert.deepEqual(reached, []);
+  // The 3D map reads this to take away what could only fail (`hostedServer.js`).
+  const closed = await ask('/api/setup/status', { headers: { cookie } });
+  assert.equal(JSON.parse(closed.text).hosted, true);
   await ask('/api/setups', { headers: { cookie } });
   assert.deepEqual(reached, ['/api/setups']);
 });

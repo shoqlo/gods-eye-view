@@ -107,6 +107,39 @@ test('assessment reports the worst hour of the next 24 and its drivers', () => {
   ]);
 });
 
+test('the hour that is now counts as past, so a day at its worst can be falling', () => {
+  const worst = { t: 36, rh: 12, w: 40, vpd: 5 };
+  const payload = forecast(NOW, { past: mild, next: () => mild });
+  const now = payload.hourly.time.indexOf('2026-08-14T18:00');
+  payload.hourly.temperature_2m[now] = worst.t;
+  payload.hourly.relative_humidity_2m[now] = worst.rh;
+  payload.hourly.wind_speed_10m[now] = worst.w;
+  const { danger, trend } = assessFireWeather(payload, NOW);
+  // Still part of what lies ahead when it comes to the class.
+  assert.notEqual(danger, 'low');
+  assert.equal(trend.direction, 'falling');
+  assert.ok(trend.pastPeakFfwi > 50 && trend.nextPeakFfwi < 10);
+});
+
+test('entries every three hours are read as three hours each', () => {
+  const hourly = forecast(NOW, {
+    past: mild,
+    next: (h) => (h >= 3 && h <= 8 ? { t: 30, rh: 10, w: 40, vpd: 4 } : mild),
+  }).hourly;
+  const every3 = Object.fromEntries(
+    Object.entries(hourly).map(([name, list]) => [
+      name,
+      // From 18:00, two hours twenty before the clock says.
+      list.filter((_, i) => i % 3 === 0),
+    ]),
+  );
+  const at = NOW + 2 * 3_600_000;
+  const result = assessFireWeather({ hourly: every3 }, at, { stepHours: 3 });
+  assert.equal(result.current.time, '2026-08-14T18:00:00.000Z');
+  assert.equal(result.red_flag_hours_24h, 6);
+  assert.equal(result.peak_24h.time, '2026-08-14T21:00:00.000Z');
+});
+
 test('hours beyond the next 24 do not raise the class', () => {
   const payload = forecast(NOW, {
     past: mild,

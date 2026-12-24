@@ -14,6 +14,8 @@
  *       ?limit=1..200            ranked zones returned (default 40)
  *       &minBand=critical|high|elevated|watch|low
  *       &includeContained=1      keep incidents at 100% contained
+ *       &old=1                   keep records nobody has updated for a week and
+ *                                where satellites see no heat (`active: false`)
  *
  * Why it goes through sibling routes rather than upstream directly: those two
  * proxies already own their TTL, single-flight, stale-serving and rate limits.
@@ -37,12 +39,14 @@ import {
   rankZones,
   windTowardDeg,
 } from '../../src/wildfire/risk.js';
+import { heatInPerimeters, isActive } from '../../src/wildfire/incidentHeat.js';
 import { sampleWind } from '../../src/layers/wind/model.js';
 import {
   readResponseBytesCapped,
   readResponseJsonCapped,
 } from './common/http.js';
 import { makeRateLimiter, clientKey } from './common/rate-limit.js';
+import { readFirmsDetections } from './firms.js';
 import { INTERNAL_HEADERS } from '../accounts/internal.js';
 
 /** Bundled asset packs, in the order they are counted. */
@@ -67,6 +71,8 @@ const LOOPBACK_HOSTS = Object.freeze(['localhost', '127.0.0.1', '[::1]']);
 const DEFAULT_LIMIT = 40;
 const MAX_LIMIT = 200;
 const DEFAULT_TTL_MS = 300_000;
+/** An answer without wind or satellite heat is tried again sooner. */
+const INCOMPLETE_TTL_MS = 30_000;
 const SIBLING_TIMEOUT_MS = 25_000;
 const WIND_MANIFEST_CAP = 64 * 1024;
 /** Defence in depth: the GFS grid at 1° is 261 KiB; anything near this is wrong. */
@@ -241,6 +247,7 @@ export function fireRiskProxy({
   ttlMs = DEFAULT_TTL_MS,
   assets: assetsOverride = undefined,
   assetLoader = createAssetLoader(),
+  readDetections = readFirmsDetections,
 } = {}) {
   const cache = new Map();
   const inFlight = new Map();
@@ -381,11 +388,14 @@ export function fireRiskProxy({
     const outline = ['1', 'true', 'yes'].includes(
       (url.searchParams.get('outline') ?? '').toLowerCase(),
     );
-    return { limit, minBand, includeContained, outline };
+    const old = ['1', 'true', 'yes'].includes(
+      (url.searchParams.get('old') ?? '').toLowerCase(),
+    );
+    return { limit, minBand, includeContained, outline, old };
   }
 
   async function build(req, options) {
-    const [perimeters, wind, assetsResult] = await Promise.all([
+    const [perimeters, wind, assetsResult, detections] = await Promise.all([
       readPerimeters(req),
       readWind(req).catch(() => ({ field: null, manifest: null })),
       assetsOverride !== undefined
@@ -395,6 +405,7 @@ export function fireRiskProxy({
               : { assets: assetsOverride, packs: [] },
           )
         : assetLoader().catch(() => ({ assets: null, packs: [] })),
+      readDetections().catch(() => null),
     ]);
 
     // Rank every zone once. Each request's band floor, limit and outline
@@ -414,7 +425,10 @@ export function fireRiskProxy({
     const byId = new Map(
       perimeters.rows.map((row) => [row?.stableId ?? null, row]),
     );
-    const zones = ranked.zones.map((zone) => {
+    const heat = heatInPerimeters(perimeters.rows, detections?.fires ?? []);
+    const zones = ranked.zones.map((ranking) => {
+      const zone = { ...ranking, heat: heat.get(ranking.id) ?? null };
+      zone.active = isActive(zone, now());
       const outline = perimeterOutline(byId.get(zone.id)?.polygons);
       return outline ? { ...zone, outline } : zone;
     });
@@ -455,6 +469,9 @@ export function fireRiskProxy({
               // The globe keeps working without wind; the score says so.
               reason: 'wind_unavailable',
             },
+        heat: detections
+          ? { status: 'ok', fetchedAt: detections.at, stale: detections.stale }
+          : { status: 'unavailable' },
         assets: {
           status: assetsResult.assets === null ? 'unavailable' : 'ok',
           total: assetsResult.assets?.length ?? 0,
@@ -472,6 +489,11 @@ export function fireRiskProxy({
           source: 'NOAA GFS 10 m wind',
           detail:
             'Public domain. Served through this server’s /api/wind cache.',
+        },
+        {
+          source: 'NASA FIRMS active fire detections, last 48 h',
+          detail:
+            'Whether satellites see heat inside a perimeter. Not part of the score.',
         },
         {
           source: 'OpenStreetMap datacenters and dams',
@@ -493,11 +515,12 @@ export function fireRiskProxy({
    * outline choice, with counts describing the zones that pass the floor
    * before the limit trims them, exactly as `rankZones` reports them.
    */
-  function shape(full, { limit, minBand, outline }) {
+  function shape(full, { limit, minBand, outline, old }) {
     const floor = RISK_BANDS.find((band) => band.id === minBand) ?? null;
-    const kept = floor
-      ? full.zones.filter((zone) => zone.score >= floor.min)
-      : full.zones;
+    const kept = full.zones.filter(
+      (zone) =>
+        (old || zone.active) && (floor === null || zone.score >= floor.min),
+    );
     const zones = kept.slice(0, limit).map((zone) => {
       if (outline || zone.outline === undefined) return zone;
       const { outline: _drawn, ...rest } = zone;
@@ -511,16 +534,26 @@ export function fireRiskProxy({
         scored: kept.length,
         returned: zones.length,
         truncated: kept.length > limit,
+        // Records left out because nothing says they still burn.
+        old: full.zones.filter(({ active }) => !active).length,
       },
       zones,
     };
   }
 
+  function isFresh(entry) {
+    if (!entry) return false;
+    const { wind, heat } = entry.value.conditions;
+    const whole = wind.status === 'ok' && heat.status === 'ok';
+    return (
+      now() - entry.savedAt <
+      (whole ? ttlMs : Math.min(ttlMs, INCOMPLETE_TTL_MS))
+    );
+  }
+
   async function acquire(key, options, req, store) {
     const previous = store.get(key);
-    if (previous && now() - previous.savedAt < ttlMs) {
-      return { value: previous.value, stale: false };
-    }
+    if (isFresh(previous)) return { value: previous.value, stale: false };
     try {
       const { promise } = coalesce(key, () => build(req, options));
       const value = await promise;
@@ -574,8 +607,7 @@ export function fireRiskProxy({
     // from the proxy's address and shares one limiter bucket; counting cache
     // hits would let one busy page lock every logged-in user out.
     const cached = cache.get(key);
-    const free =
-      (cached && now() - cached.savedAt < ttlMs) || inFlight.has(key);
+    const free = isFresh(cached) || inFlight.has(key);
     if (!free && !allow(clientKey(req)))
       return json(429, { error: 'rate_limited' });
     try {

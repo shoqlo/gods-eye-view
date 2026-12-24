@@ -150,8 +150,13 @@ const round = (value, digits = 1) =>
  * Returns null when the payload has no usable hourly data.
  * @param {object} payload Open-Meteo `/v1/forecast` JSON
  * @param {number} [nowMs]
+ * @param {{stepHours?: number}} [options] Hours between the entries.
  */
-export function assessFireWeather(payload, nowMs = Date.now()) {
+export function assessFireWeather(
+  payload,
+  nowMs = Date.now(),
+  { stepHours = 1 } = {},
+) {
   const hourly = payload?.hourly;
   if (!hourly || !Array.isArray(hourly.time) || !hourly.time.length)
     return null;
@@ -171,7 +176,8 @@ export function assessFireWeather(payload, nowMs = Date.now()) {
     (h) => h.timeMs <= nowMs && h.timeMs > nowMs - 72 * hourMs,
   );
   const next24 = hours.filter(
-    (h) => h.timeMs > nowMs - hourMs && h.timeMs <= nowMs + 24 * hourMs,
+    (h) =>
+      h.timeMs > nowMs - stepHours * hourMs && h.timeMs <= nowMs + 24 * hourMs,
   );
   if (!next24.length) return null;
   const rain72 = past72.reduce((sum, h) => sum + (h.precipitationMm ?? 0), 0);
@@ -179,15 +185,17 @@ export function assessFireWeather(payload, nowMs = Date.now()) {
 
   const assessed = next24.map((hour) => ({ hour, ...assessHour(hour) }));
   // The trend: the worst hour ahead against the worst hour of the last day.
+  // The hour that is now counts for the past only. In both, it would hide a
+  // fall for as long as the day is at its worst.
   const last24 = hours.filter(
     (h) => h.timeMs <= nowMs && h.timeMs > nowMs - 24 * hourMs,
   );
+  const ahead = next24.filter((h) => h.timeMs > nowMs);
   const peakOf = (list) =>
-    list.reduce((max, h) => Math.max(max, assessHour(h).ffwi ?? 0), 0);
-  const trend = describeWeatherTrend(
-    last24.length ? peakOf(last24) : null,
-    peakOf(next24),
-  );
+    list.length
+      ? list.reduce((max, h) => Math.max(max, assessHour(h).ffwi ?? 0), 0)
+      : null;
+  const trend = describeWeatherTrend(peakOf(last24), peakOf(ahead));
   const current = assessed[0];
   const peak = assessed.reduce((worst, item) =>
     item.level > worst.level ||
@@ -195,7 +203,10 @@ export function assessFireWeather(payload, nowMs = Date.now()) {
       ? item
       : worst,
   );
-  const redFlagHours = assessed.filter((item) => item.redFlag).length;
+  const redFlagHours = Math.min(
+    24,
+    assessed.filter((item) => item.redFlag).length * stepHours,
+  );
   const classOf = (level) =>
     FIRE_DANGER_CLASSES[Math.max(0, level - (wetted ? 1 : 0))];
 
@@ -260,7 +271,7 @@ export const WEATHER_TREND_PCT = 15;
  * as the share: from a peak of 2, any change is a large percentage of nothing,
  * so a change of under 5 index points is always steady.
  * @param {?number} pastPeak
- * @param {number} nextPeak
+ * @param {?number} nextPeak
  */
 export function describeWeatherTrend(pastPeak, nextPeak) {
   if (!Number.isFinite(pastPeak) || !Number.isFinite(nextPeak))

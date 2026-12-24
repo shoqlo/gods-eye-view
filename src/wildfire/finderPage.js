@@ -24,6 +24,7 @@ import {
   areaFacts,
   areaName,
   areaStatusText,
+  areaWeatherText,
   clearRefinements,
   csvFileName,
   decodeCriteria,
@@ -44,6 +45,7 @@ import {
   globeLink,
   goalShows,
   historyBars,
+  isOldRecord,
   matchesWatched,
   officialNear,
   officialText,
@@ -65,7 +67,7 @@ import {
   withGoal,
 } from './finder.js';
 
-const RISK_URL = '/api/fire-risk?limit=200&outline=1';
+const RISK_URL = '/api/fire-risk?limit=200&outline=1&old=1';
 const AREAS_URL = '/api/fire-watch';
 const CAMERAS_URL = '/api/fire-cameras';
 const ALERTS_URL = '/api/fire-alerts';
@@ -121,6 +123,7 @@ const IMAGERY = Object.freeze({
 const SORT_LABELS = {
   activity: 'Most powerful first',
   change: 'Most power gained first',
+  weather: 'Most dangerous weather ahead first',
   risk: 'Highest risk first',
   distance: 'Nearest first',
   exposure: 'Most exposed infrastructure first',
@@ -200,6 +203,8 @@ const el = {
   country: $('country'),
   power: $('power'),
   permanent: $('permanent'),
+  old: $('old'),
+  oldCount: $('old-count'),
   statusFilter: $('status-filter'),
   areasSection: $('areas-section'),
   areasSummary: $('areas-summary'),
@@ -296,11 +301,20 @@ function ago(ms) {
 }
 
 function ageText(hours) {
-  if (!finite(hours)) return 'update time unknown';
+  if (!finite(hours)) return 'report time unknown';
   if (hours < 1)
-    return `updated ${Math.max(1, Math.round(hours * 60))} min ago`;
-  if (hours < 48) return `updated ${Math.round(hours)} h ago`;
-  return `updated ${Math.round(hours / 24)} days ago`;
+    return `reported ${Math.max(1, Math.round(hours * 60))} min ago`;
+  if (hours < 48) return `reported ${Math.round(hours)} h ago`;
+  return `last reported ${Math.round(hours / 24)} days ago`;
+}
+
+/** What satellites say about an incident, or '' when they were not asked. */
+function heatText(zone) {
+  if (zone.heat)
+    return `satellites saw heat inside it ${ago(zone.heat.lastSeenAt)}`;
+  return payload?.conditions?.heat?.status === 'ok'
+    ? 'no heat seen by satellite in 48 h'
+    : '';
 }
 
 function safeColour(value) {
@@ -440,6 +454,7 @@ function showCriteria() {
     POWER_CHOICES.includes(criteria.minPower) ? criteria.minPower : 0,
   );
   el.permanent.checked = criteria.permanent;
+  el.old.checked = criteria.old;
   el.statusFilter.value = criteria.status;
   const count = refinementCount(criteria);
   el.refineCount.textContent = count ? `(${count} active)` : '';
@@ -486,11 +501,20 @@ function update(next, { typing = false } = {}) {
   if (nearPlace()) loadWeather(criteria.place);
 }
 
+/** On a phone a tap at the top changes a list that is out of sight. */
+function bringListsIntoView() {
+  const lists = $('lists');
+  if (lists.getBoundingClientRect().top < window.innerHeight * 0.8) return;
+  const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  lists.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+}
+
 function wireControls() {
   for (const button of el.goals) {
     button.addEventListener('click', () => {
       update(withGoal(criteria, button.dataset.goal));
-      if (criteria.goal === 'near' && !criteria.place) el.placeInput.focus();
+      if (criteria.goal !== 'near') bringListsIntoView();
+      else if (!criteria.place) el.placeInput.focus();
     });
   }
   el.q.addEventListener('input', () =>
@@ -522,6 +546,9 @@ function wireControls() {
   );
   el.permanent.addEventListener('change', () =>
     update({ ...criteria, permanent: el.permanent.checked }),
+  );
+  el.old.addEventListener('change', () =>
+    update({ ...criteria, old: el.old.checked }),
   );
   el.moreAreas.addEventListener('click', () => {
     areasLimit = Math.min(MAX_AREAS, areasLimit + PAGE_STEP);
@@ -667,6 +694,16 @@ function useMyLocation() {
 
 /* ------------------------------------------------------- fire weather */
 
+/** Said when no forecast can be shown. The server keeps trying by itself. */
+const NO_WEATHER =
+  'No forecast to show yet. The server loads it from NOAA within two minutes of a start and tries again every five minutes if that fails.';
+
+/** Where a place's fire weather comes from, in a sentence. */
+function weatherSource({ source, run } = {}) {
+  if (!run) return source ? `From ${source}.` : '';
+  return `From NOAA’s worldwide forecast of ${run.slice(11, 16)} UTC, one value for each 28 km.`;
+}
+
 async function loadWeather(place) {
   const key = `${place.lat.toFixed(2)},${place.lon.toFixed(2)}`;
   if (weather.key === key && weather.state !== 'error') {
@@ -683,10 +720,7 @@ async function loadWeather(place) {
     if (weather.key !== key) return;
     if (response.status === 401 || response.status === 403)
       throw new Error('Fire weather needs you to be signed in.');
-    if (!response.ok)
-      throw new Error(
-        'Fire weather is unavailable right now. The fire list below is unaffected.',
-      );
+    if (!response.ok) throw new Error(NO_WEATHER);
     const body = await response.json();
     const card = describeFireWeather(body?.assessment);
     if (!card) throw new Error('Fire weather is unavailable for this place.');
@@ -695,6 +729,7 @@ async function loadWeather(place) {
       card,
       trend: describeWeatherTrend(body?.assessment?.trend),
       stale: body?.status === 'stale',
+      source: weatherSource(body),
     });
   } catch (error) {
     if (weather.key !== key) return;
@@ -752,7 +787,7 @@ function drawWeather() {
     make(
       'p',
       'note',
-      'Weather only: how easily a fire could start and spread here. It does not say whether anything is burning (that is the list below), and it is not an official fire-danger rating. Follow local warnings.' +
+      `${weather.source} Weather only: how easily a fire could start and spread here. It does not say whether anything is burning (that is the list below), and it is not an official fire-danger rating. Follow local warnings.` +
         (weather.stale
           ? ' This forecast is from the last successful check.'
           : ''),
@@ -832,9 +867,6 @@ function render() {
   el.openGlobe.href = view
     ? globeLink(view.point, { altitudeM: view.altitudeM })
     : '/';
-  el.openGlobe.textContent = nearPlace()
-    ? 'Open this place on the 3D map'
-    : 'Open these on the 3D map';
 
   if (!payload) {
     el.summary.textContent = loadFailed ? '' : 'Loading…';
@@ -847,14 +879,15 @@ function render() {
     return;
   }
 
+  const oldRecords = zones.filter(isOldRecord).length;
+  el.oldCount.textContent = oldRecords ? ` (${number(oldRecords)})` : '';
+  const total = zones.length - (criteria.old ? 0 : oldRecords);
   el.summary.textContent = describeView(criteria, {
     shown: current.rows.length,
-    total: zones.length,
+    total,
     bands: bands(),
   });
-  const hint = current.rows.length
-    ? ''
-    : emptyHint(criteria, { total: zones.length });
+  const hint = current.rows.length ? '' : emptyHint(criteria, { total });
   el.empty.textContent = hint;
   el.empty.hidden = !hint;
 
@@ -869,6 +902,9 @@ function render() {
   openFromHash();
 }
 
+/** Something the reader must not miss. */
+const warning = (text) => make('strong', 'warning', text);
+
 function drawStatus() {
   el.status.textContent = '';
   const parts = [];
@@ -878,21 +914,24 @@ function drawStatus() {
       `newest satellite detection ${ago(areasPayload.dataTime)}`,
     );
     if (areasPayload.source?.stale)
-      parts.push('NASA is not answering, so this is the last good data');
+      parts.push(
+        warning('NASA is not answering, so this is the last good data'),
+      );
     else if (Date.now() - areasPayload.dataTime > LATE_MS)
-      parts.push('new satellite data is late');
+      parts.push(warning('new satellite data is late'));
   } else if (areasFailed)
-    parts.push('worldwide satellite fires unavailable right now');
+    parts.push(warning('worldwide satellite fires unavailable right now'));
   else parts.push('loading worldwide fires…');
   if (!payload) {
     parts.push(
       loadFailed
-        ? 'US incident list unavailable right now'
+        ? warning('US incident list unavailable right now')
         : 'loading US incidents…',
     );
   } else {
+    const active = payload.zones.filter((zone) => !isOldRecord(zone)).length;
     parts.push(
-      `${number(payload.counts?.scored ?? payload.zones.length)} US incidents ranked`,
+      `${number(active)} active US ${active === 1 ? 'incident' : 'incidents'}`,
     );
     const perimeters = payload.conditions?.perimeters;
     if (finite(perimeters?.fetchedAt))
@@ -900,11 +939,14 @@ function drawStatus() {
     if (payload.conditions?.wind?.status !== 'ok')
       parts.push('wind data unavailable');
     if (payload.stale || perimeters?.stale)
-      parts.push('showing the last good list');
+      parts.push(warning('showing the last good list'));
     if (payload.counts?.truncated)
       parts.push(`top ${number(payload.zones.length)} shown`);
   }
-  el.status.appendChild(document.createTextNode(parts.join(' · ')));
+  parts.forEach((part, index) => {
+    if (index) el.status.append(' · ');
+    el.status.append(part);
+  });
   if (waiting || areasWaiting) {
     el.status.appendChild(document.createTextNode(' · newer data is ready'));
     const button = make('button', '', 'Update the list');
@@ -1111,7 +1153,10 @@ function renderAreas(shows) {
   const hint =
     areas.length || gone.length
       ? ''
-      : areaEmptyHint(criteria, { total: areasPayload.counts?.burning });
+      : areaEmptyHint(criteria, {
+          total: areasPayload.counts?.burning,
+          camerasKnown: areasPayload.counts?.withCameras !== null,
+        });
   el.areasEmpty.textContent = hint;
   el.areasEmpty.hidden = !hint;
   const official = (area) => {
@@ -1317,6 +1362,12 @@ function areaRow(area, open) {
       areaFacts(area, { now, distanceKm: area.distanceKm ?? null }),
     ),
   );
+  const ahead = areaWeatherText(area.weather);
+  if (ahead) {
+    const line = make('span', 'wx-line', ahead);
+    line.style.setProperty('--wx', WEATHER_COLOURS[area.weather.danger]);
+    main.appendChild(line);
+  }
   const live = sinceOpened(area);
   if (live) main.appendChild(make('span', 'live', live));
   const official = officialNear(area.centroid, officialIncidents);
@@ -1398,7 +1449,10 @@ function fillAreaDetail(area, detail, star) {
     );
   });
   const globe = make('a', '', 'Open on the 3D map');
-  globe.href = globeLink(area.centroid, { altitudeM: areaAltitudeM(area) });
+  globe.href = globeLink(area.centroid, {
+    altitudeM: areaAltitudeM(area),
+    cameras: area.cameras,
+  });
   const share = make('button', '', 'Copy link to this fire');
   share.type = 'button';
   share.addEventListener('click', () =>
@@ -1444,7 +1498,7 @@ function fillAreaDetail(area, detail, star) {
     make(
       'p',
       '',
-      `First seen ${utc(area.firstSeen)}, last seen ${utc(area.lastSeen)}. Burning ${number(area.cells)} squares of about 5 km (${number(area.cellsPrev)} the day before). Centre ${area.centroid.lat.toFixed(3)}, ${area.centroid.lon.toFixed(3)}. Area ID ${area.id}.`,
+      `First seen ${utc(area.firstSeen)}, last seen ${utc(area.lastSeen)}. Burning ${number(area.cells)} ${area.cells === 1 ? 'square' : 'squares'} of about 5 km (${number(area.cellsPrev)} the day before). Centre ${area.centroid.lat.toFixed(3)}, ${area.centroid.lon.toFixed(3)}. Area ID ${area.id}.`,
     ),
   );
   detail.appendChild(
@@ -1487,30 +1541,21 @@ function fillAreaDetail(area, detail, star) {
 
 /** The fire weather where an area burns: facts, not a forecast of the fire. */
 async function drawWeatherHere(point, host) {
-  let assessment = null;
-  let busy = false;
+  let body = null;
   try {
     const response = await ask(
       `${WEATHER_URL}?latitude=${point.lat.toFixed(4)}&longitude=${point.lon.toFixed(4)}`,
       { headers: { accept: 'application/json' } },
     );
-    if (response.ok) assessment = (await response.json())?.assessment ?? null;
-    else busy = response.status === 503 || response.status === 429;
+    if (response.ok) body = await response.json();
   } catch {
-    assessment = null;
+    body = null;
   }
+  const assessment = body?.assessment ?? null;
   const card = describeFireWeather(assessment);
   host.textContent = '';
   if (!card) {
-    host.appendChild(
-      make(
-        'p',
-        'note',
-        busy
-          ? 'The weather service is busy right now. Open this fire again in a minute.'
-          : 'Fire weather is unavailable for this spot right now.',
-      ),
-    );
+    host.appendChild(make('p', 'note', NO_WEATHER));
     return;
   }
   host.style.setProperty('--wx', WEATHER_COLOURS[card.level]);
@@ -1528,7 +1573,7 @@ async function drawWeatherHere(point, host) {
     make(
       'p',
       'note',
-      'This is the weather, not a forecast of the fire. We tested whether it predicts how a fire changes the next day, and it did not do so reliably.',
+      `${weatherSource(body)} This is the weather, not a forecast of the fire: we checked 26,700 fires over five days, and rising fire weather was not followed by stronger fires.`,
     ),
   );
 }
@@ -1616,13 +1661,21 @@ function metaText(entry) {
   if (where) parts.push(where);
   if (finite(zone.acres))
     parts.push(`${number(zone.acres, zone.acres < 10 ? 1 : 0)} acres`);
+  if (zone.category === 'RX') parts.push('prescribed burn');
   if (finite(zone.containedPct))
     parts.push(`${Math.round(zone.containedPct)}% contained`);
   if (finite(entry.distanceKm))
     parts.push(
       `${number(entry.distanceKm, entry.distanceKm < 10 ? 1 : 0)} km away`,
     );
-  parts.push(ageText(zone.ageHours));
+  // Counted from now: the list on screen may be hours old.
+  parts.push(
+    ageText(
+      finite(zone.updatedAt)
+        ? (Date.now() - zone.updatedAt) / 3_600_000
+        : zone.ageHours,
+    ),
+  );
   return parts.join(' · ');
 }
 
@@ -1652,8 +1705,8 @@ function row(entry, open) {
   main.appendChild(name);
   main.appendChild(make('span', 'meta', metaText(entry)));
   const reasons = Array.isArray(zone.reasons) ? zone.reasons : [];
-  if (reasons.length)
-    main.appendChild(make('span', 'why', reasons.slice(0, 2).join(' · ')));
+  const why = [heatText(zone), ...reasons].filter(Boolean).slice(0, 3);
+  if (why.length) main.appendChild(make('span', 'why', why.join(' · ')));
   summary.append(band, score, main);
   details.appendChild(summary);
 

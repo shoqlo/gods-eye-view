@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DEFAULT_BANDS,
+  areaEmptyHint,
   clearRefinements,
   csvFileName,
   decodeCriteria,
@@ -193,16 +194,45 @@ test('the summary sentence says what is on screen and why', () => {
   const near = { ...withGoal(incidentCriteria(), 'near'), place: REDDING, minBand: 'high' };
   assert.equal(
     describeView(near, { shown: 1, total: 4, bands: RISK_BANDS }),
-    '1 of 4 fires · within 100 km of Redding, California · High or above',
+    '1 of 4 active US incidents · within 100 km of Redding, California · High or above',
   );
   assert.equal(
     describeView(incidentCriteria(), { shown: 4, total: 4, bands: RISK_BANDS }),
-    '4 fires burning now · highest risk first',
+    '4 active US incidents · highest risk first',
   );
   assert.equal(
     describeView({ ...incidentCriteria(), state: 'OR', minAcres: 1000 }, { shown: 0, total: 4 }),
-    '0 of 4 fires · Oregon · at least 1,000 acres',
+    '0 of 4 active US incidents · Oregon · at least 1,000 acres',
   );
+});
+
+test('an old record stays out of the way, except on the watchlist', () => {
+  const old = { ...zones[0], id: 'old', active: false };
+  const listed = (criteria, watched = new Set()) =>
+    findFires([...zones, old], criteria, { now: NOW, watched })
+      .rows.map(({ zone }) => zone.id)
+      .includes('old');
+  assert.equal(listed(incidentCriteria()), false);
+  assert.equal(listed({ ...incidentCriteria(), old: true }), true);
+  assert.equal(
+    listed(withGoal(incidentCriteria(), 'watched'), new Set(['old'])),
+    true,
+  );
+  const asked = decodeCriteria(
+    encodeCriteria({ ...incidentCriteria(), old: true }),
+  );
+  assert.equal(asked.old, true);
+  assert.equal(refinementCount(asked), 1);
+  assert.equal(decodeCriteria('').old, false);
+});
+
+test('camera lists that are still loading are not "no cameras"', () => {
+  const criteria = withGoal(defaultCriteria(), 'cameras');
+  assert.match(
+    areaEmptyHint(criteria, { total: 5, camerasKnown: false }),
+    /still loading/,
+  );
+  assert.match(areaEmptyHint(criteria, { total: 5 }), /No burning area has/);
 });
 
 test('empty results explain themselves for each goal', () => {
@@ -212,7 +242,7 @@ test('empty results explain themselves for each goal', () => {
     /No reported fire within 50 km of Redding, California\. Try 100 km\./,
   );
   assert.match(emptyHint(withGoal(incidentCriteria(), 'watched'), { total: 4 }), /watchlist is empty/);
-  assert.match(emptyHint(incidentCriteria(), { total: 0 }), /no active fire/);
+  assert.match(emptyHint(incidentCriteria(), { total: 0 }), /No US incident is active/);
 });
 
 test('a view survives the trip through a shared link', () => {
@@ -270,11 +300,41 @@ test('state codes and the state menu come from the feed', () => {
 
 test('the globe link opens fire mode at the fire', () => {
   const link = globeLink(zones[0].centroid, { altitudeM: fireAltitudeM(zones[0]) });
-  assert.match(link, /^\/#v=2&lat=39\.9500&lon=-121\.8000&alt=\d+&heading=0&pitch=-60&l=w\.2\.k$/);
+  assert.match(link, /^\/#v=2&lat=39\.\d{4}&lon=-121\.8000&alt=\d+&heading=0&pitch=-60&l=w\.2\.k$/);
+  // Where a public camera is in reach, the cameras come on as well.
+  assert.match(globeLink(zones[0].centroid, { cameras: 2 }), /&l=w\.2\.k\.c$/);
+  assert.match(globeLink(zones[0].centroid, { cameras: 0 }), /&l=w\.2\.k$/);
   assert.equal(globeLink(null), '/');
   const alt = fireAltitudeM(zones[0]);
   assert.ok(alt >= 20_000 && alt <= 600_000);
   assert.equal(fireAltitudeM({}), 60_000);
+});
+
+test('the globe link has the fire in the middle of the picture', () => {
+  const EARTH_M = 6_371_000;
+  for (const altitudeM of [20_000, 60_000, 600_000, 3_000_000])
+    for (const lat of [-41, 0, 39.95, 66]) {
+      const view = new URLSearchParams(
+        globeLink({ lat, lon: 10 }, { altitudeM }).slice(2),
+      );
+      // Stand where the link says and walk along the line of sight, in the
+      // plane of the meridian, until it meets the ground.
+      const stand = (Number(view.get('lat')) * Math.PI) / 180;
+      const lean = ((90 + Number(view.get('pitch'))) * Math.PI) / 180;
+      const up = [Math.cos(stand), Math.sin(stand)];
+      const north = [-Math.sin(stand), Math.cos(stand)];
+      const height = EARTH_M + Number(view.get('alt'));
+      const from = up.map((value) => value * height);
+      const sight = [0, 1].map(
+        (i) => -up[i] * Math.cos(lean) + north[i] * Math.sin(lean),
+      );
+      const b = from[0] * sight[0] + from[1] * sight[1];
+      const reach = -b - Math.sqrt(b * b - (height ** 2 - EARTH_M ** 2));
+      const seen = [0, 1].map((i) => from[i] + sight[i] * reach);
+      const seenLat = (Math.atan2(seen[1], seen[0]) * 180) / Math.PI;
+      const offM = Math.abs(seenLat - lat) * 111_195;
+      assert.ok(offM < 0.001 * altitudeM, `${lat} from ${altitudeM}: ${offM} m`);
+    }
 });
 
 test('the watchlist is read defensively and toggled immutably', () => {

@@ -3,7 +3,7 @@
  *
  *   GET /api/fire-watch                 the most powerful fires (default 300)
  *       ?limit=1..1000                  how many
- *       &sort=activity|change|newest|distance
+ *       &sort=activity|change|newest|distance|weather
  *       &lat=..&lon=..&r=km             only areas within r km of a point
  *       &status=new,growing,...         only these statuses
  *       &country=Australia              only this country (as labelled)
@@ -20,7 +20,8 @@
  * Built from the FIRMS proxy's detections and a week of history
  * (`fireHistory.js`). Areas are rebuilt only when new detections arrive, about
  * every 30 minutes, in the background: a request is always a slice of the last
- * finished build and never waits for NASA, except the very first one.
+ * finished build and never waits for NASA, except the very first one. The fire
+ * weather over each area (`fireWeatherGrid.js`) is worked out beside it.
  */
 
 import path from 'node:path';
@@ -48,6 +49,7 @@ import {
   sortAreaRows,
 } from '../../src/wildfire/finder.js';
 import { fireCameras } from './fireCameras.js';
+import { fireWeatherGrid } from './fireWeatherGrid.js';
 
 const DEFAULT_LIMIT = 300;
 const MAX_LIMIT = 1000;
@@ -61,9 +63,10 @@ const LIMITATIONS = Object.freeze([
   'Each place is seen about twice a day by each satellite, and data arrive about three hours later. Cloud and smoke can hide a fire, so "quiet" may mean hidden.',
   'Change compares fire radiative power per satellite pass with the same passes one day earlier: a measure of intensity, not burned area.',
   'Status describes the last day. It does not predict the next one. Not a life-safety product: follow official warnings.',
+  'Fire weather comes from a global model with one value per 0.25° (28 km). It describes the air, not the fire: rising fire weather did not reliably come before a stronger fire.',
 ]);
 const ATTRIBUTION =
-  'NASA FIRMS (LANCE), VIIRS and MODIS active fire detections. Place names: Natural Earth.';
+  'NASA FIRMS (LANCE), VIIRS and MODIS active fire detections. Fire weather: NOAA GFS. Place names: Natural Earth.';
 
 const breathe = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -189,6 +192,7 @@ export function fireWatchProxy({
   now = () => Date.now(),
   lookupPlace = placeAt,
   cameras = fireCameras,
+  weather = fireWeatherGrid,
   keepWarmMs = KEEP_WARM_MS,
 } = {}) {
   let built = null;
@@ -217,6 +221,22 @@ export function fireWatchProxy({
     cameraCounts = { version, build: built, byId, areas };
   }
   const cameraCount = (area) => cameraCounts.byId.get(area.id) ?? null;
+
+  /** The fire weather over every area, again when either of the two is new. */
+  let rated = { build: null, version: null };
+  async function rateWeather() {
+    const build = built;
+    const { version } = weather;
+    if (!build || (rated.build === build && rated.version === version)) return;
+    rated = { build, version };
+    for (let i = 0; i < build.areas.length; i += 1) {
+      const area = build.areas[i];
+      const ahead = weather.at(area.centroid.lat, area.centroid.lon);
+      area.weather = ahead && { danger: ahead.danger, ...ahead.trend };
+      if (i % LABEL_BATCH === LABEL_BATCH - 1) await breathe();
+    }
+  }
+  const followWeather = () => weather.refresh().then(rateWeather);
 
   /** Everything about an area but its drawing points and internal keys. */
   function listEntry({ area, distanceKm: km }) {
@@ -283,6 +303,7 @@ export function fireWatchProxy({
         historyFrom: span?.first ?? null,
       },
     };
+    await rateWeather();
     if (idFile)
       await fsp
         .mkdir(cacheDir, { recursive: true })
@@ -364,6 +385,7 @@ export function fireWatchProxy({
 
     cameras.keepFresh();
     countCameras();
+    followWeather();
 
     if (route === '/area') {
       const area = data.byId.get(url.searchParams.get('id') ?? '');
@@ -401,7 +423,7 @@ export function fireWatchProxy({
           area: { ...area, cameras: cameraCount(area) },
           distanceKm: km,
         })),
-        about,
+        { ...about, weatherRun: weather.about.run },
       );
       // The byte-order mark makes spreadsheet programs read it as UTF-8.
       return send(200, `\ufeff${table}`, {
@@ -413,6 +435,7 @@ export function fireWatchProxy({
     send(200, {
       ...about,
       source: data.source,
+      weather: weather.about,
       counts: {
         ...data.counts,
         withCameras: cameraCounts.version === null ? null : cameraCounts.areas,
@@ -438,7 +461,8 @@ export function fireWatchProxy({
     let timer = null;
     server.httpServer.once('listening', () => {
       const stayFresh = () => {
-        refresh();
+        // One after the other: both need a lot of memory while they load.
+        refresh().then(followWeather);
         cameras.keepFresh();
       };
       stayFresh();

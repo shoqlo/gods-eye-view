@@ -501,7 +501,9 @@ export function createGate({
         'Content-Type': 'application/json',
         'Cache-Control': 'no-store',
       });
-      return res.end('{"error":"Not available on a hosted server"}');
+      return res.end(
+        '{"error":"Not available on a hosted server","hosted":true}',
+      );
     }
     // What later routes go by: limits are per person, not per address.
     req.account = account;

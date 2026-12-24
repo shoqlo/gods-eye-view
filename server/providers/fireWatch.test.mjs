@@ -52,11 +52,36 @@ const CAMERAS = {
   count: (point) => (Math.abs(point.lat - NSW.lat) < 1 ? 3 : 0),
 };
 
+/** Hot and dry in Australia, mild everywhere else. */
+const weatherOf = (lat, lon) =>
+  lon > 100
+    ? {
+        danger: lat < -30 ? 'extreme' : 'very_high',
+        trend: { direction: 'rising', changePct: 40, pastPeakFfwi: 40, nextPeakFfwi: 56 },
+        drivers: [],
+      }
+    : {
+        danger: 'low',
+        trend: { direction: 'steady', changePct: 0, pastPeakFfwi: 5, nextPeakFfwi: 5 },
+        drivers: [],
+      };
+const weatherGrid = () => ({
+  version: 'one',
+  about: { status: 'ok', model: 'GFS', run: '2026-12-20T12:00:00.000Z' },
+  asked: 0,
+  refresh: async () => {},
+  at(lat, lon) {
+    this.asked += 1;
+    return this.version && weatherOf(lat, lon);
+  },
+});
+
 function setup({
   entry = { at: 1, mode: 'public', stale: false, sources: ['NOAA-20'], fires: detections() },
   cacheDir = null,
   cameras = CAMERAS,
   now = NOW,
+  weather = weatherGrid(),
 } = {}) {
   const state = { entry, now, reads: 0, places: 0 };
   const plugin = fireWatchProxy({
@@ -78,6 +103,7 @@ function setup({
       return placeAt(lat, lon);
     },
     cameras,
+    weather,
   });
   let handler;
   plugin.configureServer({ middlewares: { use: (_path, fn) => (handler = fn) } });
@@ -352,4 +378,58 @@ test('unknown routes, writes and missing detections are refused cleanly', async 
   assert.equal((await call('/')).status, 502);
   assert.equal((await call('/', 'POST')).status, 405);
   assert.equal((await call('/elsewhere')).status, 404);
+});
+
+test('every fire comes with the weather over it, ready to sort by', async () => {
+  const weather = weatherGrid();
+  const { call } = setup({ weather });
+  const { json } = await call('/?sort=weather');
+  assert.deepEqual(json.weather, weather.about);
+  assert.deepEqual(countries({ json }), ['Australia', 'Australia', 'Ghana']);
+  const [first, second, third] = json.areas;
+  // Extreme before very high, whatever the fires' power.
+  assert.ok(first.centroid.lat < -30);
+  assert.deepEqual(first.weather, {
+    danger: 'extreme',
+    direction: 'rising',
+    changePct: 40,
+    pastPeakFfwi: 40,
+    nextPeakFfwi: 56,
+  });
+  assert.equal(second.weather.danger, 'very_high');
+  assert.equal(third.weather.danger, 'low');
+
+  const { body } = await call('/?format=csv&sort=weather');
+  const [head, line] = body.replace('\ufeff', '').split('\r\n');
+  const row = Object.fromEntries(
+    head.split(',').map((name, i) => [name, line.split(',').at(i - head.split(',').length)]),
+  );
+  assert.equal(row.weather_class, 'extreme');
+  assert.equal(row.weather_index, '56');
+  assert.equal(row.weather_index_prev, '40');
+  assert.equal(row.weather_change_pct, '40');
+  assert.equal(row.weather_run_utc, '2026-12-20T12:00:00.000Z');
+});
+
+test('the weather is worked out once per picture, and again for a new one', async () => {
+  const weather = weatherGrid();
+  const { call } = setup({ weather });
+  await call('/');
+  const once = weather.asked;
+  assert.ok(once > 0);
+  await call('/');
+  await new Promise(setImmediate);
+  assert.equal(weather.asked, once);
+
+  weather.version = 'two';
+  await call('/');
+  await new Promise(setImmediate);
+  assert.equal(weather.asked, 2 * once);
+
+  // Gone when NOAA has been silent for too long, rather than out of date.
+  weather.version = null;
+  await call('/');
+  await new Promise(setImmediate);
+  const { json } = await call('/?sort=weather');
+  assert.deepEqual(json.areas.map((area) => area.weather), [null, null, null]);
 });

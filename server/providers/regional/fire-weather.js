@@ -2,6 +2,7 @@ import { makeRateLimiter, clientKey } from '../common/rate-limit.js';
 import { coalesceProxyRequest } from '../common/http.js';
 import { fetchRegionalJson } from './http.js';
 import { validRegionalPoint } from './query.js';
+import { fireWeatherGrid } from '../fireWeatherGrid.js';
 import {
   FIRE_WEATHER_HOURLY,
   assessFireWeather,
@@ -13,6 +14,9 @@ const FIRE_WEATHER_CACHE_MS = 15 * 60_000;
 const FIRE_WEATHER_STALE_MS = 3 * 60 * 60_000;
 const FIRE_WEATHER_MAX_CACHE = 240;
 const FIRE_WEATHER_MAX_RESPONSE_BYTES = 512 * 1024;
+/** How long to leave Open-Meteo alone after it says "too many requests". */
+const MIN_PAUSE_MS = 60_000;
+const MAX_PAUSE_MS = 24 * 60 * 60_000;
 
 const _cache = new Map();
 const _inFlight = new Map();
@@ -60,16 +64,39 @@ function sendJson(res, status, body, headers = {}) {
 
 /**
  * `/api/fire-weather?latitude=..&longitude=..`: Fosberg / Hot-Dry-Windy
- * screening for the next 24 hours at a point, from Open-Meteo (keyless).
- * @param {{fetchJson?: Function}} [options] injectable upstream for tests
+ * screening for the next 24 hours at a point.
+ *
+ * From the worldwide picture when this server has one (Wildfire Watch loads
+ * it), so a place says the same here as in the list of fires. Otherwise from
+ * Open-Meteo, which is keyless but allows 10,000 questions a day from one
+ * address, for non-commercial use: once it says that is enough, it is left
+ * alone until the time it names.
+ * @param {{fetchJson?: Function, grid?: object}} [options] for tests
  */
-export function fireWeatherProxy({ fetchJson } = {}) {
+export function fireWeatherProxy({ fetchJson, grid = fireWeatherGrid } = {}) {
+  let pausedUntil = 0;
+
   async function refresh(point, key) {
-    const assessment = await fetchFireWeather(point, fetchJson);
+    if (Date.now() < pausedUntil) throw new Error('paused');
+    let assessment;
+    try {
+      assessment = await fetchFireWeather(point, fetchJson);
+    } catch (error) {
+      if (error?.status === 429) {
+        const asked = Number(error.retryAfter) * 1000 || 0;
+        const pause = Math.min(MAX_PAUSE_MS, Math.max(MIN_PAUSE_MS, asked));
+        pausedUntil = Date.now() + pause;
+        console.warn(
+          `[fire-weather] Open-Meteo allows no more requests; not asking again before ${new Date(pausedUntil).toISOString()}`,
+        );
+      }
+      throw error;
+    }
     const payload = {
       status: 'ready',
       retrievedAt: new Date().toISOString(),
       coordinates: point,
+      source: 'Open-Meteo',
       assessment,
     };
     _cache.set(key, { payload, cachedAt: Date.now() });
@@ -86,6 +113,21 @@ export function fireWeatherProxy({ fetchJson } = {}) {
       return sendJson(res, 400, {
         error: 'Valid latitude and longitude are required',
       });
+    const worldwide = grid.at(point.latitude, point.longitude);
+    if (worldwide)
+      return sendJson(
+        res,
+        200,
+        {
+          status: 'ready',
+          retrievedAt: new Date(grid.about.fetchedAt).toISOString(),
+          coordinates: point,
+          source: grid.about.model,
+          run: grid.about.run,
+          assessment: worldwide,
+        },
+        { 'Cache-Control': 'private, max-age=120', 'X-Fire-Weather': 'GRID' },
+      );
     const key = `${point.latitude.toFixed(1)},${point.longitude.toFixed(1)}`;
     const now = Date.now();
     const cached = _cache.get(key);

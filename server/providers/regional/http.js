@@ -38,7 +38,12 @@ async function fetchRegional(url, read, options = {}) {
       headers,
       redirect,
     });
-    if (!response.ok) throw new Error(`Upstream returned ${response.status}`);
+    if (!response.ok) {
+      const error = new Error(`Upstream returned ${response.status}`);
+      error.status = response.status;
+      error.retryAfter = response.headers.get('retry-after');
+      throw error;
+    }
     return await read(response, maxBytes, controller.signal);
   } finally {
     clearTimeout(timeout);

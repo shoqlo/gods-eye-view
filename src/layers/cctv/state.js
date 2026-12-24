@@ -28,6 +28,8 @@ export function createState({ services }) {
   layerState._enabled = false;
 
   layerState._activeCameraId = null;
+  /** Whether somebody chose the active camera, rather than the layer itself. */
+  layerState._activeCameraChosen = false;
 
   layerState._coverageMode = 'on';
   // 'off' | 'on' (wireframes) | 'viewshed' (color-coded volumes)

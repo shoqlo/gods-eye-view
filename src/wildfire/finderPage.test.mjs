@@ -14,6 +14,7 @@ import {
 import { createFireHistory } from '../../server/providers/fireHistory.js';
 import { placeAt } from '../../server/providers/firePlaces.js';
 import { fireWatchProxy } from '../../server/providers/fireWatch.js';
+import { fireWeatherProxy } from '../../server/providers/regional/fire-weather.js';
 import { townSearchProxy } from '../../server/providers/townSearch.js';
 import { WILDFIRE_PAGE_HTML } from '../../server/providers/wildfirePage.js';
 import {
@@ -91,7 +92,32 @@ const cameras = createFireCameras({
     { id: 'tallinn', name: 'Tallinn', lat: 59.4, lon: 24.7, credit: 'Tallinn' },
   ],
 });
+/** The worldwide forecast: dangerous in Australia, mild elsewhere. */
+const forecast = {
+  version: 'one',
+  about: {
+    status: 'ok',
+    model: 'NOAA GFS 0.25°',
+    run: '2026-12-20T12:00:00.000Z',
+    fetchedAt: NOW - HOUR,
+  },
+  refresh: async () => {},
+  at: (_lat, lon) =>
+    forecast.version && {
+      danger: lon > 100 || lon < -122 ? 'very_high' : 'low',
+      peak_24h: { time: '2026-12-20T22:00:00.000Z', ffwi: 58.3 },
+      red_flag_hours_24h: 3,
+      drivers: ['humidity down to 11%', 'wind 38 km/h'],
+      trend: {
+        direction: 'rising',
+        changePct: 45,
+        pastPeakFfwi: 40,
+        nextPeakFfwi: 58,
+      },
+    },
+};
 const fireWatch = fireWatchProxy({
+  weather: forecast,
   readDetections: async () => delivery,
   history: createFireHistory({
     cacheDir: null,
@@ -163,6 +189,7 @@ const RISK = {
   conditions: {
     perimeters: { status: 'ok', fetchedAt: NOW - 120_000 },
     wind: { status: 'ok' },
+    heat: { status: 'ok' },
   },
   zones: [
     zone({
@@ -179,6 +206,8 @@ const RISK = {
       bounds: { west: -122.1, east: -121.5, south: 39.7, north: 40.2 },
       exposureDetail: { withinRadius: 2, downwind: 1, nearestKm: 9.4 },
       reasons: ['extreme behaviour', 'wind aimed at 1 asset'],
+      updatedAt: NOW - 2 * HOUR,
+      heat: { lastSeenAt: NOW - 3 * HOUR, detections: 40, strongestMw: 310 },
     }),
     zone({
       id: 'smith',
@@ -206,22 +235,19 @@ const RISK = {
       centroid: { lat: 43.9, lon: -122.6 },
       reasons: ['no acute signal in the current record'],
     }),
+    zone({
+      id: 'last-spring',
+      name: 'Last Spring Burn',
+      state: 'US-CO',
+      category: 'RX',
+      active: false,
+      score: 10,
+      band: 'low',
+      updatedAt: NOW - 230 * DAY,
+      discoveredAt: NOW - 231 * DAY,
+      centroid: { lat: 39, lon: -105 },
+    }),
   ],
-};
-const WEATHER = {
-  status: 'ready',
-  assessment: {
-    danger: 'very_high',
-    peak_24h: { time: '2026-12-20T22:00:00.000Z', ffwi: 58.3 },
-    red_flag_hours_24h: 3,
-    drivers: ['humidity down to 11%', 'wind 38 km/h'],
-    trend: {
-      direction: 'rising',
-      changePct: 45,
-      pastPeakFfwi: 40,
-      nextPeakFfwi: 58,
-    },
-  },
 };
 /* -------------------------------------------------------- the server */
 
@@ -260,6 +286,14 @@ const routes = {
   '/api/fire-cameras': mounted(fireCamerasProxy({ cameras })),
   '/api/fire-alerts': mounted(fireAlerts),
   '/api/towns': mounted(townSearchProxy()),
+  '/api/fire-weather': mounted(
+    fireWeatherProxy({
+      grid: forecast,
+      fetchJson: async () => {
+        throw new Error('no network in a test');
+      },
+    }),
+  ),
 };
 
 const requests = [];
@@ -281,7 +315,6 @@ globalThis.fetch = async (input) => {
       return handle(url.slice(mount.length));
     }
   if (url.startsWith('/api/fire-risk')) return reply(RISK);
-  if (url.startsWith('/api/fire-weather')) return reply(WEATHER);
   if (url.startsWith('/api/cctv/frame/'))
     return new Response(new Uint8Array(64), {
       headers: {
@@ -377,14 +410,14 @@ const listed = (predicate, label) =>
 await cameras.refresh();
 await import('./finderPage.js');
 await settle(
-  () => areaRows().length > 0 && /US incidents ranked/.test(text('status')),
+  () => areaRows().length > 0 && /active US incidents/.test(text('status')),
   'the first view',
 );
 
 test('the page opens on fires worldwide, most powerful first', () => {
   assert.match(
     text('status'),
-    /^133 fire areas burning worldwide · newest satellite detection 3 h ago · 3 US incidents ranked/,
+    /^133 fire areas burning worldwide · newest satellite detection 3 h ago · 3 active US incidents/,
   );
   assert.equal(
     text('areas-summary'),
@@ -522,7 +555,10 @@ test('opening a fire shows its change with the uncertainty, its week, and the we
     detail.textContent,
     /Rising \+45%: worst hour ahead 58 of 100, against 40/,
   );
-  assert.match(detail.textContent, /not a forecast of the fire/);
+  assert.match(
+    detail.textContent,
+    /From NOAA’s worldwide forecast of 12:00 UTC.*not a forecast of the fire/,
+  );
   await settle(
     () => /No live public camera is in reach/.test(detail.textContent),
     'the camera answer',
@@ -722,10 +758,41 @@ test('the US incident list: refine by state, clear', () => {
   assert.equal(state.closest('label').hidden, false);
   assert.equal($('country').closest('label').hidden, true);
   choose('state', 'OR');
-  assert.match(text('summary'), /^1 of 3 fires · Oregon/);
+  assert.match(text('summary'), /^1 of 3 active US incidents · Oregon/);
   assert.equal(text('refine-count'), '(1 active)');
   $('clear').click();
   assert.equal(incidentRows().length, 3);
+});
+
+test('an incident says when it was reported and what satellites see', () => {
+  const [park, smith] = incidentRows();
+  // The clock of this test has moved on since the list was made.
+  const later = (Date.now() - NOW) / HOUR;
+  assert.ok(park.textContent.includes(`reported ${later + 2} h ago`));
+  assert.ok(
+    park.textContent.includes(
+      `satellites saw heat inside it ${later + 3} h ago`,
+    ),
+  );
+  assert.match(smith.textContent, /no heat seen by satellite in 48 h/);
+});
+
+test('records nobody updates any more appear only when asked for', () => {
+  assert.equal(text('summary'), '3 active US incidents · highest risk first');
+  assert.equal(text('old-count'), ' (1)');
+  const box = $('old');
+  assert.equal(box.closest('label').hidden, false);
+  box.checked = true;
+  box.dispatchEvent(new Event('change'));
+  assert.equal(incidentRows().length, 4);
+  assert.match(text('summary'), /^4 US incidents · old records included/);
+  assert.match(location.search, /old=1/);
+  const old = incidentRows().find((row) => row.dataset.id === 'last-spring');
+  assert.match(old.textContent, /prescribed burn/);
+  assert.match(old.textContent, /last reported 23\d days ago/);
+  $('clear').click();
+  assert.equal(incidentRows().length, 3);
+  assert.equal(box.checked, false);
 });
 
 test('incident names are shown as text, and opening one explains the score', () => {
@@ -876,6 +943,39 @@ test('a state or a country is a list of its fires, not a distance from a point',
   assert.equal($('q').value, '');
   $('clear').click();
   await listed(() => !/co=/.test(location.search), 'the whole world again');
+});
+
+test('the list says what the weather over each fire will be, and can lead with the worst', async () => {
+  goal('world').click();
+  await listed(worldwide, 'every fire');
+  choose('sort', 'weather');
+  await listed(
+    () => /most dangerous weather ahead first/.test(text('areas-summary')),
+    'the new order',
+  );
+  assert.match(lastRequest('/api/fire-watch'), /sort=weather/);
+  const [first] = $('areas').children;
+  assert.match(first.textContent, /Australia/);
+  assert.match(
+    first.querySelector('.wx-line').textContent,
+    /^Fire weather next 24 h: Very high, rising \+45%$/,
+  );
+  assert.match(
+    rowNamed(/Kintampo/).querySelector('.wx-line').textContent,
+    /: Low, rising/,
+  );
+});
+
+test('without a forecast the page says so and what happens next', async () => {
+  forecast.version = null;
+  goal('near').click();
+  $('place-input').value = 'Paradise, California';
+  $('place-form').dispatchEvent(new Event('submit', { cancelable: true }));
+  await settle(
+    () => /No forecast to show yet.*tries again/.test(text('weather')),
+    'the explanation',
+  );
+  forecast.version = 'two';
 });
 
 test('when the server has signed the person out, the page says so and leads back', async () => {

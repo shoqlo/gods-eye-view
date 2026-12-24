@@ -179,3 +179,70 @@ test('the proxy validates input, caches per 0.1° cell and fails cleanly with no
   const missing = await request(proxy, '/?latitude=10&longitude=10');
   assert.equal(missing.status, 503);
 });
+
+test('the worldwide picture answers first, and says what it is', async () => {
+  resetFireWeatherCache();
+  const asked = [];
+  let loaded = true;
+  const proxy = fireWeatherProxy({
+    grid: {
+      about: {
+        model: 'NOAA GFS 0.25°',
+        run: '2026-12-24T06:00:00.000Z',
+        fetchedAt: Date.parse('2026-12-24T11:30:00Z'),
+      },
+      at: (lat, lon) => (loaded ? { danger: 'high', for: [lat, lon] } : null),
+    },
+    fetchJson: async () => {
+      asked.push(1);
+      throw new Error('down');
+    },
+  });
+  const { status, headers, json } = await request(
+    proxy,
+    '/?latitude=34.21&longitude=-118.22',
+  );
+  assert.equal(status, 200);
+  assert.equal(headers['x-fire-weather'], 'GRID');
+  assert.deepEqual(json, {
+    status: 'ready',
+    retrievedAt: '2026-12-24T11:30:00.000Z',
+    coordinates: { latitude: 34.21, longitude: -118.22 },
+    source: 'NOAA GFS 0.25°',
+    run: '2026-12-24T06:00:00.000Z',
+    assessment: { danger: 'high', for: [34.21, -118.22] },
+  });
+  assert.equal(asked.length, 0);
+
+  loaded = false;
+  const without = await request(proxy, '/?latitude=34.21&longitude=-118.22');
+  assert.equal(without.status, 503);
+  assert.equal(asked.length, 1, 'without it Open-Meteo is asked');
+});
+
+test('once Open-Meteo says the day is used up it is left alone', async (t) => {
+  resetFireWeatherCache();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-24T11:00:00Z') });
+  const warn = t.mock.method(console, 'warn', () => {});
+  let calls = 0;
+  const proxy = fireWeatherProxy({
+    grid: { at: () => null },
+    fetchJson: async () => {
+      calls += 1;
+      const error = new Error('Upstream returned 429');
+      error.status = 429;
+      error.retryAfter = '46800';
+      throw error;
+    },
+  });
+  const place = (i) => `/?latitude=${i}&longitude=5`;
+  for (let i = 0; i < 5; i += 1)
+    assert.equal((await request(proxy, place(i))).status, 503);
+  assert.equal(calls, 1);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.match(warn.mock.calls[0].arguments[0], /before 2026-12-25T00:00:00/);
+
+  t.mock.timers.tick(13 * 3_600_000 + 1000);
+  await request(proxy, place(9));
+  assert.equal(calls, 2, 'asked again once its time has come');
+});
