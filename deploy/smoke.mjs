@@ -10,6 +10,7 @@
  * weather office, a camera operator) that did not answer just now.
  */
 import { randomBytes } from 'node:crypto';
+import { statfs } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { publicOrigin } from '../server/accounts/gate.js';
@@ -19,9 +20,8 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const origin = publicOrigin(process.env.WILDFIRE_ORIGIN);
 const secure = origin.startsWith('https:');
 const NAME = 'self-check';
-const people = createPeople({
-  dir: path.resolve(root, process.env.WILDFIRE_DATA_DIR || '.wildfire'),
-});
+const dir = path.resolve(root, process.env.WILDFIRE_DATA_DIR || '.wildfire');
+const people = createPeople({ dir });
 
 let failed = 0;
 let waiting = 0;
@@ -58,6 +58,24 @@ const json = async (target) => {
   must(response.status === 200, `answered ${response.status}`);
   return response.json();
 };
+
+// The usual trouble of a first day. Every line below would fail with the same
+// riddle, so say what it means and stop.
+await ask('/healthz').catch((error) => {
+  const code = error.cause?.code ?? error.message;
+  console.log(
+    /SSL|TLS|CERT/i.test(code)
+      ? `FAIL  ${origin} has no valid certificate (${code}).
+
+A new address gets one within a minute or two. If it does not, the address does
+not lead to this server yet, or ports 80 and 443 are not open in the provider's
+firewall. "logs" shows what the certificate authority said.`
+      : `FAIL  nothing answers at ${origin} (${code}).
+
+"status" shows whether the site is running, "logs" what it is saying.`,
+  );
+  process.exit(1);
+});
 
 await check('the site answers', async () => {
   must((await ask('/healthz')).status === 200, 'no health answer');
@@ -178,11 +196,13 @@ try {
     'a table of every day',
     async () => {
       const { days } = await json('/api/fire-watch/archive');
-      must(
-        days.length > 0,
-        'none yet; the first comes minutes after the start',
-      );
-      return `${days.length} kept, the latest of ${days.toSorted().at(-1)}`;
+      const latest = days.toSorted().at(-1);
+      must(latest, 'none yet; the first comes minutes after the start');
+      // It comes soon after midnight UTC, or three hours later at the most when
+      // a source does not answer.
+      const due = new Date(Date.now() - 6 * 3_600_000).toISOString();
+      must(latest >= due.slice(0, 10), `the latest is of ${latest}`);
+      return `${days.length} kept, the latest of ${latest}`;
     },
     false,
   );
@@ -201,12 +221,19 @@ try {
 await check('a removed login is out at once', async () => {
   must((await ask('/api/fire-watch')).status === 401, 'still in');
 });
+await check('room on the disk', async () => {
+  const { bavail, bsize } = await statfs(dir);
+  const free = `${((bavail * bsize) / 1e9).toFixed(1)} GB free`;
+  // Without room no login and no daily table can be saved.
+  must(bavail * bsize > 3e9, `${free}; an update needs about 3`);
+  return free;
+});
 
 console.log(
   failed
     ? `\n${failed} broken.`
     : waiting
-      ? `\nThe site works. ${waiting} outside services did not answer; try again in a few minutes.`
+      ? `\nThe site works. Run this again in a few minutes for what says "wait".`
       : '\nEverything works.',
 );
 process.exitCode = failed ? 1 : 0;

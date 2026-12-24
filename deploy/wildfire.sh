@@ -12,8 +12,9 @@
 #   sudo ./deploy/wildfire.sh restore FILE     put them back
 #   sudo ./deploy/wildfire.sh status | logs | stop | start
 #
-# Written for Ubuntu and Debian; `setup` installs Docker from their own
-# packages when it is missing. The settings are kept in deploy/.env.
+# Written for Ubuntu 24.04, where `setup` installs Docker from Ubuntu's own
+# packages when it is missing. On another system install Docker with its compose
+# plugin first. The settings are kept in deploy/.env.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -48,10 +49,20 @@ ask() { # ask VARIABLE "question" "answer when empty"
 
 install_docker() {
   if docker compose version >/dev/null 2>&1; then return; fi
-  command -v apt-get >/dev/null || stop_with 'install Docker with its compose plugin, then run this again.'
+  local yourself='install Docker with its compose plugin (https://docs.docker.com/engine/install/), then run this again.'
+  command -v apt-get >/dev/null || stop_with "$yourself"
   say 'Installing Docker...'
-  apt-get update -q
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io docker-compose-v2 docker-buildx
+  # In its first minutes a new server installs its own updates, and nothing else
+  # can be installed meanwhile.
+  local tries=0
+  until apt-get update -q; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 60 ] || stop_with "$yourself"
+    echo 'Not yet: this server may still be installing its own updates. Trying again in 10 seconds...'
+    sleep 10
+  done
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q \
+    docker.io docker-compose-v2 docker-buildx || stop_with "$yourself"
   systemctl enable --now docker
 }
 

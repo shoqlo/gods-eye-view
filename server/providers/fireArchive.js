@@ -4,8 +4,9 @@
  * The list of a past day cannot be made again: NASA's quick files reach back a
  * week and are corrected later, and a status depends on which passes had
  * arrived when it was worked out. So a hosted server writes the first list it
- * finishes after midnight UTC to `WILDFIRE_ARCHIVE_DIR`, compressed (about half
- * a megabyte a day). `/api/fire-watch/archive` hands the tables out.
+ * finishes after midnight UTC, weather and cameras included, to
+ * `WILDFIRE_ARCHIVE_DIR`, compressed (about half a megabyte a day).
+ * `/api/fire-watch/archive` hands the tables out.
  *
  * Without that setting, as on a private machine, nothing is kept.
  */

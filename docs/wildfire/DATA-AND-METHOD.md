@@ -104,8 +104,10 @@ last 7 days, or when it lies at sea. It is listed apart, never dropped.
 - `/api/fire-watch/area?id=…` gives one area with its detections.
 - `/api/fire-watch/archive` lists the days a hosted server has kept, and
   `?day=YYYY-MM-DD` gives that day's table: the first full list after midnight UTC,
-  about 0.6 MB compressed, never changed later. A past day cannot be worked out again,
-  because NASA's quick files reach back one week and are corrected afterwards.
+  about 0.6 MB compressed, never changed later. It waits for the weather and the
+  camera lists, three hours at most; after that the column of a source that does not
+  answer stays empty in every row. A past day cannot be worked out again, because
+  NASA's quick files reach back one week and are corrected afterwards.
 - A list is built in the background when new detections arrive, and every request is
   a slice of the last one. When NASA does not answer, the last list stays, with its
   age.

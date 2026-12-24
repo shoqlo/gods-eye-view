@@ -280,7 +280,7 @@ export function guidePage({
     <h3>Now</h3>
     <p><em>Download CSV</em> on <a href="/wildfire">the fires page</a> saves every fire that matches your filters, not only those on screen. The whole world, quiet areas and permanent sources included: <a href="/api/fire-watch?format=csv&amp;quiet=1&amp;permanent=1">all areas now</a>.</p>
     <h3 id="days">Past days</h3>
-    <p>This server keeps one table a day: the first full list after midnight UTC, with every area in the world. Each describes the passes of the 24 hours before, so the table of the 24th is mostly about the 23rd; <code>data_time_utc</code> says exactly up to when. They are never changed later.</p>
+    <p>This server keeps one table a day: the first full list after midnight UTC, with every area in the world. Each describes the passes of the 24 hours before, so the table of the 24th is mostly about the 23rd; <code>data_time_utc</code> says exactly up to when. They are never changed later. If <code>weather_class</code> or <code>cameras_in_reach</code> is empty in every row of a day, that source did not answer in the first three hours.</p>
     ${pastDays(days)}
     <h3>From a script</h3>
     <p>Create a key under <a href="/account">Your login</a> and keep it out of your code, for example in an environment variable called <code>WILDFIRE_KEY</code>.</p>
