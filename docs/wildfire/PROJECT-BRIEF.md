@@ -9,6 +9,7 @@ there will do, what the fire service says and whether a public camera can see it
 | --- | --- |
 | This brief | What it is, what it is not, how it is put together |
 | `VALIDATION.md` | What was tested, and what the tests showed |
+| `AUDIT.md` | What the audit before the launch found, repaired and left open |
 | `DATA-AND-METHOD.md` | How every number is made |
 | `USER-GUIDE.md` | What a person with a login reads |
 | `/wildfire/guide` on the site | For researchers: columns, scripts, limits, how to cite |

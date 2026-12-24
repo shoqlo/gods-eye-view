@@ -30,13 +30,14 @@ without help, sees how it is changing, and sees as much of it live as public sou
 | --- | --- | --- |
 | 0–1 | One simple page, share links, CSV, help | Done |
 | 1b–1c | Worldwide fires, cameras, official alerts, loops | Done, then corrected in the audit |
-| Audit | New trend method, fire weather from NOAA, logins in the app, hosting script, researcher guide, daily tables, `VALIDATION.md` | Done |
+| Audit | New trend method, fire weather from NOAA, logins in the app, hosting script, researcher guide, daily tables. Findings in `AUDIT.md` | Done |
 | **2** | **A server, then 3 to 5 people, then the corrections they ask for** | **Next. Needs the operator** |
 | 3 | Choose from section 4, by what those people ask for | Later |
 
 ## 3. Launch: what only the operator can do
 
-1. **Rent a server** (Ubuntu 24.04, 4 GB of memory) and point an address at it.
+1. **Rent a server** (Ubuntu 24.04; 2 GB of memory is enough, 4 GB is comfortable) and
+   point an address at it.
 2. **Run one script**: `deploy/RUNBOOK.md`, about ten minutes, then its `check`.
 3. **Let it run for a few days** before inviting many people. Weeks of running have never
    been tried.
