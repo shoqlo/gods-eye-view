@@ -1,7 +1,8 @@
 /**
- * "Where is this?" for a fire area: the state or province and the country at
- * a point, from the bundled Natural Earth packs (public domain). No network,
- * so the worldwide fire list can label hundreds of areas on every refresh.
+ * "Where is this?" for a fire area: the nearest town ("38 km NW of Tambura"),
+ * the state or province and the country at a point, from the bundled Natural
+ * Earth packs (public domain). No network, so the worldwide fire list can
+ * label thousands of areas on every refresh.
  *
  * The packs are simplified (about 0.005–0.02° tolerance), so a point within a
  * couple of kilometres of a border can land on either side, and a coastal
@@ -21,7 +22,24 @@ const PACKS = {
     '../../src/data/local_data/natural_earth/states_provinces.json',
     import.meta.url,
   ),
+  towns: new URL(
+    '../../src/data/local_data/natural_earth/towns.json',
+    import.meta.url,
+  ),
 };
+
+/** Beyond this a town says little about where a fire is. */
+const TOWN_MAX_KM = 200;
+/** Closer than this the fire is simply "near" the town. */
+const TOWN_AT_KM = 5;
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+/** The few names Natural Earth shortens to fit a map. */
+const FULL_NAMES = Object.freeze({
+  'S. Sudan': 'South Sudan',
+  'Hong Kong S.A.R.': 'Hong Kong',
+  'Macao S.A.R': 'Macao',
+  'Macau S.A.R': 'Macao',
+});
 
 let index = null;
 
@@ -54,8 +72,56 @@ function load(url) {
 }
 
 function ensureIndex() {
-  index ??= { countries: load(PACKS.countries), states: load(PACKS.states) };
+  index ??= {
+    countries: load(PACKS.countries),
+    states: load(PACKS.states),
+    towns: loadTowns(PACKS.towns),
+  };
   return index;
+}
+
+/** Towns by whole degree of latitude, so a search looks at a narrow band. */
+function loadTowns(url) {
+  const bands = new Map();
+  for (const town of JSON.parse(readFileSync(url, 'utf8')).towns) {
+    const band = Math.floor(town[1]);
+    const list = bands.get(band);
+    if (list) list.push(town);
+    else bands.set(band, [town]);
+  }
+  return bands;
+}
+
+/**
+ * The nearest town in the same country, as "38 km NW of Tambura", or null.
+ * A town across a border is skipped: it would suggest the wrong country.
+ */
+function nearestTown(bands, lat, lon, iso2) {
+  const kmPerLon = 111.2 * Math.cos((lat * Math.PI) / 180);
+  let best = null;
+  let bestKm = TOWN_MAX_KM;
+  const reach = Math.ceil(TOWN_MAX_KM / 111);
+  for (
+    let band = Math.floor(lat) - reach;
+    band <= Math.floor(lat) + reach;
+    band += 1
+  )
+    for (const town of bands.get(band) ?? []) {
+      if (iso2 && town[3] && town[3] !== iso2) continue;
+      const north = (lat - town[1]) * 111.2;
+      if (Math.abs(north) >= bestKm) continue;
+      const east = (((lon - town[2] + 540) % 360) - 180) * kmPerLon;
+      const km = Math.hypot(north, east);
+      if (km < bestKm) {
+        bestKm = km;
+        best = { name: town[0], north, east };
+      }
+    }
+  if (!best) return null;
+  if (bestKm < TOWN_AT_KM) return `Near ${best.name}`;
+  const bearing = (Math.atan2(best.east, best.north) * 180) / Math.PI;
+  const point = COMPASS[Math.round((bearing + 360) / 45) % 8];
+  return `${Math.round(bestKm)} km ${point} of ${best.name}`;
 }
 
 function containing(entries, lat, lon) {
@@ -99,28 +165,34 @@ function nearestByVertex(entries, lat, lon, maxDeg) {
 }
 
 /**
- * @returns {{label: string, state: ?string, country: ?string, iso2: ?string}}
+ * @returns {{label: string, near: ?string, state: ?string, country: ?string, iso2: ?string}}
+ *   `label` is the state and country; `near` the nearest town, when one helps.
  */
 export function placeAt(lat, lon) {
   if (!Number.isFinite(lat) || !Number.isFinite(lon))
-    return { label: 'Unknown place', state: null, country: null, iso2: null };
-  const { countries, states } = ensureIndex();
+    return {
+      label: 'Unknown place',
+      near: null,
+      state: null,
+      country: null,
+      iso2: null,
+    };
+  const { countries, states, towns } = ensureIndex();
   const state = containing(states, lat, lon);
-  const country = state
-    ? { name: state.country, iso2: state.iso2 }
-    : (() => {
-        const hit =
-          containing(countries, lat, lon) ??
-          nearestByVertex(countries, lat, lon, 0.3);
-        return hit ? { name: hit.country, iso2: hit.iso2 } : null;
-      })();
+  const hit =
+    state ??
+    containing(countries, lat, lon) ??
+    nearestByVertex(countries, lat, lon, 0.3);
+  const country = hit ? (FULL_NAMES[hit.country] ?? hit.country) : null;
+  const iso2 = /^[A-Z]{2}$/.test(hit?.iso2 ?? '') ? hit.iso2 : null;
   const parts = [];
-  if (state && state.name !== country?.name) parts.push(state.name);
-  if (country?.name) parts.push(country.name);
+  if (state && state.name !== country) parts.push(state.name);
+  if (country) parts.push(country);
   return {
     label: parts.length ? parts.join(', ') : 'Offshore',
+    near: country ? nearestTown(towns, lat, lon, iso2) : null,
     state: state?.name ?? null,
-    country: country?.name ?? null,
-    iso2: country?.iso2 ?? null,
+    country,
+    iso2,
   };
 }

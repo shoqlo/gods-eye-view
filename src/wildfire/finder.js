@@ -59,14 +59,28 @@ export const INCIDENT_SORT_IDS = Object.freeze([
 /** Fire-area statuses, in the order the page offers them. */
 export const AREA_STATUSES = Object.freeze([
   'new',
+  'back',
   'growing',
   'steady',
   'easing',
   'quiet',
 ]);
 
-/** Intensity floors for fire areas: last-24 h fire radiative power, MW. */
-export const FRP_CHOICES = Object.freeze([0, 10, 100, 1000]);
+/** What each status is called on the page. */
+export const AREA_STATUS_LABELS = Object.freeze({
+  new: 'New',
+  back: 'Burning again',
+  growing: 'Growing',
+  steady: 'No clear change',
+  easing: 'Easing',
+  quiet: 'Quiet',
+});
+
+/** The statuses behind "Growing now": lit, relit, or clearly stronger. */
+export const RISING_STATUSES = Object.freeze(['new', 'back', 'growing']);
+
+/** Power floors for fire areas, in megawatts per satellite pass. */
+export const POWER_CHOICES = Object.freeze([0, 5, 25, 100, 500]);
 
 /** A watched fire area is found again within this distance of where it was. */
 export const WATCH_MATCH_KM = 15;
@@ -177,6 +191,8 @@ const LAYER_STATE_VERSION = 2;
 const MAX_QUERY_CHARS = 80;
 const MAX_PLACE_CHARS = 120;
 const MAX_WATCHED = 500;
+/** Followed fire areas travel in one request, so the list has a sane length. */
+const MAX_WATCHED_AREAS = 100;
 const DAY_MS = 86_400_000;
 
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
@@ -188,8 +204,9 @@ export function defaultCriteria() {
   return {
     goal: 'world',
     country: '',
-    minFrp: 0,
+    minPower: 0,
     status: '',
+    permanent: false,
     query: '',
     state: '',
     minBand: '',
@@ -233,8 +250,9 @@ export function refinementCount(criteria) {
   if (criteria.minAcres > 0) count += 1;
   if (criteria.hideContainedPct > 0) count += 1;
   if (criteria.country) count += 1;
-  if (criteria.minFrp > 0) count += 1;
+  if (criteria.minPower > 0) count += 1;
   if (criteria.status) count += 1;
+  if (criteria.permanent) count += 1;
   return count;
 }
 
@@ -596,6 +614,17 @@ export function describeFireWeather(assessment) {
   };
 }
 
+/** How the fire weather ahead compares with the last 24 hours, in words. */
+export function describeWeatherTrend(trend) {
+  if (!trend || !finite(trend.nextPeakFfwi) || !finite(trend.pastPeakFfwi))
+    return '';
+  const words = { rising: 'Rising', falling: 'Falling', steady: 'Steady' };
+  const word = words[trend.direction];
+  if (!word) return '';
+  const change = finite(trend.changePct) ? ` ${signed(trend.changePct)}` : '';
+  return `${word}${change}: worst hour ahead ${Math.round(trend.nextPeakFfwi)} of 100, against ${Math.round(trend.pastPeakFfwi)} in the last 24 hours.`;
+}
+
 /* ------------------------------------------------------------ the link */
 
 function clampNumber(value, min, max) {
@@ -632,8 +661,9 @@ export function encodeCriteria(criteria) {
   if (criteria.hideContainedPct > 0)
     params.set('cont', String(criteria.hideContainedPct));
   if (criteria.country) params.set('co', criteria.country);
-  if (criteria.minFrp > 0) params.set('frp', String(criteria.minFrp));
+  if (criteria.minPower > 0) params.set('mw', String(criteria.minPower));
   if (criteria.status) params.set('stat', criteria.status);
+  if (criteria.permanent) params.set('perm', '1');
   if (criteria.sort !== goal.sort) params.set('sort', criteria.sort);
   const text = params.toString();
   return text ? `?${text}` : '';
@@ -687,11 +717,12 @@ export function decodeCriteria(search, context = {}) {
   criteria.country = String(params.get('co') ?? '')
     .trim()
     .slice(0, MAX_PLACE_CHARS);
-  const frp = readNumber(params, 'frp');
-  if (frp !== null && frp > 0)
-    criteria.minFrp = Math.round(clampNumber(frp, 0, 1_000_000));
+  const power = readNumber(params, 'mw');
+  if (power !== null && power > 0)
+    criteria.minPower = Math.round(clampNumber(power, 0, 1_000_000));
   const status = params.get('stat');
   if (AREA_STATUSES.includes(status)) criteria.status = status;
+  criteria.permanent = params.get('perm') === '1';
   const sort = params.get('sort');
   if (SORT_IDS.includes(sort)) criteria.sort = sort;
   return criteria;
@@ -882,6 +913,8 @@ export function csvFileName(criteria, now) {
 
 /* ----------------------------------------------------- satellite fire areas */
 
+const HOUR_MS = 3_600_000;
+
 /** Whether an area is one the person watches: same id, or found again nearby. */
 export function matchesWatched(area, watchedAreas) {
   for (const watched of Array.isArray(watchedAreas) ? watchedAreas : []) {
@@ -896,80 +929,52 @@ export function matchesWatched(area, watchedAreas) {
   return false;
 }
 
-function matchesAreaQuery(area, query) {
+/** "38 km NW of Tambura, Western Equatoria, South Sudan". */
+export function areaName(area) {
+  return (
+    [area.place?.near, area.place?.label].filter(Boolean).join(', ') ||
+    'Fire area'
+  );
+}
+
+/** Whether a place label or identifier contains the text a person typed. */
+export function matchesAreaQuery(area, query) {
   if (!query) return true;
   const hay = normalizeText(
-    [area.place?.label, area.place?.country, area.id].filter(Boolean).join(' '),
+    [area.place?.near, area.place?.label, area.id].filter(Boolean).join(' '),
   );
   return hay.includes(normalizeText(query));
 }
 
 /**
- * Apply a goal and its refinements to the worldwide fire areas from
- * `/api/fire-watch`.
- * @param {Array<object>} areas Areas, most active first.
- * @param {object} criteria
- * @param {{watchedAreas?: Array<{id:string, lat:number, lon:number}>}} [context]
- * @returns {{rows: Array<{area: object, distanceKm: number|null}>, needsPlace: boolean}}
+ * Put fire areas in the order asked for. Run by the server over every area, so
+ * "newest first" is the newest in the world, not the newest on this page.
+ * @param {Array<{area: object, distanceKm: ?number}>} rows
  */
-export function findAreas(areas, criteria, context = {}) {
-  const place = validPoint(criteria.place) ? criteria.place : null;
-  const needsPlace = criteria.goal === 'near' && !place;
-  if (needsPlace || !goalShows(criteria.goal).areas)
-    return { rows: [], needsPlace };
-  const rows = [];
-  for (const area of Array.isArray(areas) ? areas : []) {
-    if (!area || !validPoint(area.centroid)) continue;
-    const distance = place ? distanceKm(place, area.centroid) : null;
-    if (criteria.goal === 'near' && distance > criteria.radiusKm) continue;
-    if (
-      criteria.goal === 'growing' &&
-      area.status !== 'new' &&
-      area.status !== 'growing'
-    )
-      continue;
-    if (
-      criteria.goal === 'watched' &&
-      !matchesWatched(area, context.watchedAreas)
-    )
-      continue;
-    if (criteria.goal === 'cameras' && !(context.cameraCount?.(area) > 0))
-      continue;
-    if (!matchesAreaQuery(area, criteria.query)) continue;
-    if (criteria.country && area.place?.country !== criteria.country) continue;
-    if (criteria.minFrp > 0 && !(area.frp24 >= criteria.minFrp)) continue;
-    if (criteria.status && area.status !== criteria.status) continue;
-    rows.push({ area, distanceKm: distance });
-  }
-  const sort = effectiveSort(criteria.sort, 'areas', Boolean(place));
+export function sortAreaRows(rows, sort, hasPlace) {
   const by = (pick) => (a, b) => {
     const x = pick(a);
     const y = pick(b);
-    if (x === null && y === null) return 0;
-    if (x === null) return 1;
-    if (y === null) return -1;
+    if (!finite(x) && !finite(y)) return 0;
+    if (!finite(x)) return 1;
+    if (!finite(y)) return -1;
     return y - x;
   };
-  const activity = (row) => (finite(row.area.frp24) ? row.area.frp24 : null);
-  if (sort === 'distance')
-    rows.sort(by((row) => (row.distanceKm === null ? null : -row.distanceKm)));
-  else if (sort === 'newest')
-    rows.sort(
-      by((row) => (finite(row.area.firstSeen) ? row.area.firstSeen : null)),
-    );
-  else if (sort === 'change')
-    // New areas first (no yesterday to compare with), then the largest rise.
-    rows.sort(
-      (a, b) =>
-        Number(b.area.status === 'new') - Number(a.area.status === 'new') ||
-        by((row) => (finite(row.area.changePct) ? row.area.changePct : null))(
-          a,
-          b,
-        ) ||
-        by(activity)(a, b),
-    );
-  else rows.sort(by(activity));
-  return { rows, needsPlace };
+  const power = by((row) => row.area.powerMw);
+  const order = effectiveSort(sort, 'areas', hasPlace);
+  const sorted = [...rows];
+  if (order === 'distance')
+    sorted.sort(by((row) => (finite(row.distanceKm) ? -row.distanceKm : null)));
+  else if (order === 'newest')
+    sorted.sort((a, b) => by((row) => row.area.firstSeen)(a, b) || power(a, b));
+  else if (order === 'change') {
+    // By megawatts gained: a percentage would put a fire that went from 1 MW
+    // to 20 above one that went from 500 to 1,500.
+    const gained = (row) =>
+      (row.area.powerMw ?? 0) - (row.area.powerPrevMw ?? 0);
+    sorted.sort((a, b) => by(gained)(a, b) || power(a, b));
+  } else sorted.sort(power);
+  return sorted;
 }
 
 /** Countries present in the areas, with how many each has, by name. */
@@ -985,36 +990,62 @@ export function countryOptions(areas) {
 }
 
 function hoursAgo(ms, now) {
-  const hours = Math.max(0, (now - ms) / 3_600_000);
+  const hours = Math.max(0, (now - ms) / HOUR_MS);
   if (hours < 1) return 'under an hour ago';
   if (hours < 48) return `${Math.round(hours)} h ago`;
   return `${Math.round(hours / 24)} days ago`;
 }
 
-function signed(pct) {
-  return `${pct > 0 ? '+' : pct < 0 ? '−' : '±'}${Math.abs(pct).toLocaleString('en-US')}%`;
+/** "+45%", "−30%", "±0%"; ten-fold and beyond is said, not computed. */
+export function signed(pct) {
+  if (pct >= 900) return 'more than tenfold';
+  return `${pct > 0 ? '+' : pct < 0 ? '−' : '±'}${Math.abs(Math.round(pct)).toLocaleString('en-US')}%`;
+}
+
+function megawatts(value) {
+  if (!finite(value)) return '';
+  const digits = value > 0 && value < 10 ? 1 : 0;
+  return `${value.toLocaleString('en-US', { maximumFractionDigits: digits })} MW`;
 }
 
 /**
- * How an area is changing, in words: "Growing +45%", "New today", "Quiet: last
- * seen 20 h ago". Very large rises from a tiny base are capped for display.
+ * What a status rests on, in one line beside its label: "+214% on the day
+ * before", "+44% on the day before, but could be −15% to +141%". A percentage
+ * appears only when enough readings support it (the server decides).
+ * @param {object} area
+ * @param {number} now
+ * @param {{historyFrom?: ?number}} [context] How far back the record goes.
  */
-export function areaStatusText(area, now) {
-  const pct = finite(area.changePct)
-    ? Math.max(-100, Math.min(999, area.changePct))
-    : null;
-  const shown = pct === null ? '' : ` ${pct >= 999 ? '+999%+' : signed(pct)}`;
+export function areaStatusText(area, now, { historyFrom = null } = {}) {
+  if (area.kind === 'permanent')
+    return 'Burns in one spot for days: a volcano, gas flare or industry';
+  const change = finite(area.changePct)
+    ? `${signed(area.changePct)} on the day before`
+    : '';
   switch (area.status) {
-    case 'new':
-      return 'New today';
+    case 'new': {
+      const days =
+        finite(historyFrom) && finite(area.since)
+          ? Math.floor((area.since - historyFrom) / (24 * HOUR_MS))
+          : 0;
+      return days >= 2
+        ? `No heat seen here in the ${Math.min(7, days)} days before`
+        : 'First seen in the last day';
+    }
+    case 'back':
+      return 'Seen earlier this week, but not the day before';
     case 'growing':
-      return `Growing${shown}`;
+      return (
+        change || 'Clearly stronger, but too few readings for a percentage'
+      );
     case 'easing':
-      return `Easing${shown}`;
+      return change || 'Clearly weaker, but too few readings for a percentage';
     case 'steady':
-      return `Steady${shown}`;
+      return change && Array.isArray(area.changeRangePct)
+        ? `${change}, but could be ${signed(area.changeRangePct[0])} to ${signed(area.changeRangePct[1])}`
+        : 'Too few readings to tell';
     case 'quiet':
-      return `Quiet: last seen ${finite(area.lastSeen) ? hoursAgo(area.lastSeen, now) : 'over 18 h ago'}`;
+      return `Last seen ${finite(area.lastSeen) ? hoursAgo(area.lastSeen, now) : 'over a day ago'}`;
     default:
       return 'Unknown';
   }
@@ -1023,90 +1054,136 @@ export function areaStatusText(area, now) {
 /** The one-line facts under an area's name. */
 export function areaFacts(area, { now, distanceKm: distance } = {}) {
   const parts = [];
-  if (finite(area.frp24))
-    parts.push(`${Math.round(area.frp24).toLocaleString('en-US')} MW in 24 h`);
-  if (finite(area.detections24))
-    parts.push(`${area.detections24.toLocaleString('en-US')} detections`);
+  if (area.status === 'quiet') {
+    if (finite(area.latestPass?.powerMw))
+      parts.push(`${megawatts(area.latestPass.powerMw)} when last seen`);
+  } else {
+    if (finite(area.powerMw))
+      parts.push(`${megawatts(area.powerMw)} per satellite pass`);
+    if (finite(area.detections))
+      parts.push(plural(area.detections, 'detection'));
+    if (finite(area.lastSeen))
+      parts.push(`last seen ${hoursAgo(area.lastSeen, now)}`);
+  }
   if (finite(distance))
     parts.push(
       `${distance < 10 ? distance.toFixed(1) : Math.round(distance).toLocaleString('en-US')} km away`,
     );
-  if (finite(area.lastSeen))
-    parts.push(`last seen ${hoursAgo(area.lastSeen, now)}`);
   return parts.join(' · ');
 }
 
 const AREA_SORT_TEXT = Object.freeze({
-  activity: 'most active first',
-  change: 'biggest rise first',
+  activity: 'most powerful first',
+  change: 'most power gained first',
   distance: 'nearest first',
   newest: 'newest first',
 });
 
-/** The sentence above the fire-area list. */
+/** The sentence above the fire-area list. `total` is what matched worldwide. */
 export function describeAreasView(criteria, { shown, total } = {}) {
   const noun = (count) => plural(count, 'fire area');
+  const many = total ?? shown;
   const parts = [];
-  if (criteria.goal === 'growing')
+  if (criteria.goal === 'near' && criteria.place)
     parts.push(
-      `${shown.toLocaleString('en-US')} new or growing fire ${shown === 1 ? 'area' : 'areas'}`,
-    );
-  else if (criteria.goal === 'near' && criteria.place)
-    parts.push(
-      `${noun(shown)} within ${radiusText(criteria.radiusKm)} of ${criteria.place.label || 'the chosen place'}`,
+      `${noun(many)} within ${radiusText(criteria.radiusKm)} of ${criteria.place.label || 'the chosen place'}`,
     );
   else if (criteria.goal === 'watched')
-    parts.push(`${noun(shown)} on your watchlist`);
+    parts.push(`${noun(many)} on your watchlist`);
   else if (criteria.goal === 'cameras')
+    parts.push(`${noun(many)} with a live public camera in reach`);
+  else if (criteria.goal === 'growing' && !criteria.status)
     parts.push(
-      `${noun(shown)} with a public camera within ${CAMERA_RADIUS_KM} km`,
+      `${noun(many)} new, burning again or growing${criteria.country ? '' : ' worldwide'}`,
     );
   else {
-    const where = criteria.country ? '' : ' worldwide';
+    const status = AREA_STATUS_LABELS[criteria.status];
     parts.push(
-      shown === total
-        ? `${noun(total)} burning${where}`
-        : `${shown.toLocaleString('en-US')} of ${noun(total)}${where}`,
+      `${noun(many)}${status ? ` marked “${status}”` : ' burning'}${criteria.country ? '' : ' worldwide'}`,
     );
   }
   if (criteria.country) parts.push(criteria.country);
-  if (criteria.minFrp > 0)
-    parts.push(`at least ${criteria.minFrp.toLocaleString('en-US')} MW`);
-  if (criteria.status) parts.push(`status ${criteria.status}`);
+  if (criteria.minPower > 0)
+    parts.push(
+      `at least ${criteria.minPower.toLocaleString('en-US')} MW per pass`,
+    );
+  if (
+    criteria.status &&
+    (criteria.goal === 'near' || criteria.goal === 'cameras')
+  )
+    parts.push(`marked “${AREA_STATUS_LABELS[criteria.status]}”`);
   if (criteria.query) parts.push(`matching “${criteria.query}”`);
+  if (criteria.permanent)
+    parts.push('including volcanoes, gas flares and industry');
   const order =
     AREA_SORT_TEXT[
-      effectiveSort(criteria.sort, 'areas', validPoint(criteria.place))
+      effectiveSort(
+        criteria.sort,
+        'areas',
+        criteria.goal === 'near' && validPoint(criteria.place),
+      )
     ];
-  if (shown > 1 && order) parts.push(order);
+  if (many > 1 && order) parts.push(order);
+  if (many > shown) parts.push(`showing ${shown.toLocaleString('en-US')}`);
   return parts.join(' · ');
 }
 
 /** What to say when no fire area matches. */
 export function areaEmptyHint(criteria, { total } = {}) {
-  if (!total) return 'No satellite fire detections are available right now.';
+  if (total === 0)
+    return 'No satellite fire detections are available right now.';
   if (criteria.goal === 'near' && !criteria.place)
     return 'Type a town, an address or coordinates above, or use your location.';
+  if (criteria.goal === 'watched')
+    return refinementCount(criteria) > 0
+      ? 'None of the fires you follow matches these filters. Clear them to see them all.'
+      : 'You are not following any fire area yet. Open one and press Watch to keep it here.';
+  if (refinementCount(criteria) > 0)
+    return 'No fire area matches these filters. Clear them to see more.';
   if (criteria.goal === 'near') {
     const wider = RADIUS_CHOICES_KM.find((km) => km > criteria.radiusKm);
-    return `No satellite fire detection within ${radiusText(criteria.radiusKm)} in the last 48 hours.${wider ? ` Try ${radiusText(wider)}.` : ''}`;
+    return `No satellite has seen fire within ${radiusText(criteria.radiusKm)} in the last two days.${wider ? ` Try ${radiusText(wider)}.` : ''} Small or cloud-covered fires can be missed.`;
   }
-  if (criteria.goal === 'watched')
-    return 'You are not watching any fire area yet. Open one and press Watch to follow it here.';
   if (criteria.goal === 'growing')
-    return 'No fire area is new or growing right now.';
+    return 'No fire area is new, burning again or growing right now.';
   if (criteria.goal === 'cameras')
-    return 'No burning area has a public camera within reach right now. Cameras exist only where an operator publishes them; use View from space instead.';
-  return 'No fire area matches these filters. Clear them to see every area.';
+    return 'No burning area has a live public camera in reach right now. Cameras exist only where an operator publishes them; use View from space instead.';
+  return 'No fire area matches. Clear the filters to see every area.';
 }
 
-/** Bar heights 0..1 for the 48 h activity chart, by fire radiative power. */
-export function timelineBars(timeline) {
-  const values = (Array.isArray(timeline) ? timeline : []).map((bin) =>
-    finite(bin?.[1]) ? bin[1] : 0,
-  );
-  const max = Math.max(0, ...values);
-  return values.map((value) => (max > 0 ? value / max : 0));
+/**
+ * The week chart: one bar per half-day of satellite passes, oldest first.
+ * `value` is null when no satellite reported, which is not the same as 0
+ * (satellites looked and saw nothing).
+ * @returns {Array<{from: number, day: boolean, value: ?number, height: number, latest: boolean}>}
+ */
+export function historyBars(history) {
+  const values = Array.isArray(history?.powerMw) ? history.powerMw : [];
+  const max = Math.max(0, ...values.filter(finite));
+  const complete = values.length - (history?.inProgress ? 1 : 0);
+  return values.map((value, index) => ({
+    from: history.from + index * history.stepMs,
+    day: index % 2 === 0 ? history.firstIsDay : !history.firstIsDay,
+    value: finite(value) ? value : null,
+    height: finite(value) && max > 0 ? value / max : 0,
+    latest: index >= complete - 2,
+  }));
+}
+
+/** The week chart in words, for a screen reader and as a caption. */
+export function describeHistory(history) {
+  const bars = historyBars(history);
+  if (!bars.length) return '';
+  const list = (day) =>
+    bars
+      .filter((bar) => bar.day === day)
+      .map((bar) =>
+        bar.value === null
+          ? 'no data'
+          : Math.round(bar.value).toLocaleString('en-US'),
+      )
+      .join(', ');
+  return `Fire power per satellite pass over the past week, in megawatts, oldest first. Afternoon passes: ${list(true)}. Night passes: ${list(false)}.`;
 }
 
 /** A camera height that frames an area's detections, in metres. */
@@ -1127,17 +1204,30 @@ export function parseWatchedAreas(raw) {
           validPoint(entry) &&
           typeof entry.label === 'string',
       )
-      .slice(0, MAX_WATCHED)
+      .slice(0, MAX_WATCHED_AREAS)
       .map((entry) => ({
         id: entry.id,
         lat: entry.lat,
         lon: entry.lon,
         label: entry.label.slice(0, MAX_PLACE_CHARS),
-        detections24: finite(entry.detections24) ? entry.detections24 : null,
+        lastSeen: finite(entry.lastSeen) ? entry.lastSeen : null,
+        status: AREA_STATUSES.includes(entry.status) ? entry.status : null,
       }));
   } catch {
     return [];
   }
+}
+
+/** What to remember about a watched area as of now. */
+export function watchEntry(area) {
+  return {
+    id: area.id,
+    lat: area.centroid.lat,
+    lon: area.centroid.lon,
+    label: areaName(area).slice(0, MAX_PLACE_CHARS),
+    lastSeen: finite(area.lastSeen) ? area.lastSeen : null,
+    status: area.status ?? null,
+  };
 }
 
 /** Watch or unwatch an area; returns a new list. */
@@ -1145,63 +1235,123 @@ export function toggleWatchArea(watchedAreas, area) {
   const list = Array.isArray(watchedAreas) ? watchedAreas : [];
   if (list.some((entry) => matchesWatched(area, [entry])))
     return list.filter((entry) => !matchesWatched(area, [entry]));
-  if (list.length >= MAX_WATCHED || !validPoint(area.centroid)) return list;
-  return [
-    ...list,
-    {
-      id: area.id,
-      lat: area.centroid.lat,
-      lon: area.centroid.lon,
-      label: String(area.place?.label ?? 'Fire area').slice(0, MAX_PLACE_CHARS),
-      detections24: finite(area.detections24) ? area.detections24 : null,
-    },
-  ];
+  if (list.length >= MAX_WATCHED_AREAS || !validPoint(area.centroid))
+    return list;
+  return [...list, watchEntry(area)];
+}
+
+/** The `watch` parameter that asks the server for the watched areas. */
+export function watchParameter(watchedAreas) {
+  return (Array.isArray(watchedAreas) ? watchedAreas : [])
+    .slice(0, MAX_WATCHED_AREAS)
+    .map(
+      (entry) => `${entry.id}~${entry.lat.toFixed(3)}~${entry.lon.toFixed(3)}`,
+    )
+    .join(',');
+}
+
+/** Read it back, on the server. Malformed entries are dropped. */
+export function parseWatchParameter(text) {
+  return String(text ?? '')
+    .split(',')
+    .slice(0, MAX_WATCHED_AREAS)
+    .map((part) => {
+      const [id, lat, lon] = part.split('~');
+      return { id, lat: Number.parseFloat(lat), lon: Number.parseFloat(lon) };
+    })
+    .filter((entry) => entry.id && entry.id.length <= 64 && validPoint(entry));
+}
+
+/**
+ * What happened to a watched area since the person last looked, or ''.
+ * @param {{lastSeen: ?number, status: ?string}} entry
+ * @param {?object} area The area now, or null when nothing burns there.
+ */
+export function watchNews(entry, area) {
+  if (!area)
+    return entry.status && entry.status !== 'gone'
+      ? 'no heat seen for two days'
+      : '';
+  if (!finite(entry.lastSeen)) return '';
+  if (finite(area.lastSeen) && area.lastSeen > entry.lastSeen)
+    return entry.status && entry.status !== area.status
+      ? `seen again, now “${AREA_STATUS_LABELS[area.status] ?? area.status}”`
+      : 'seen again';
+  if (entry.status && entry.status !== area.status && area.status === 'quiet')
+    return 'gone quiet';
+  return '';
 }
 
 export const AREA_CSV_COLUMNS = Object.freeze([
   'rank',
+  'area_id',
   'place',
   'country',
+  'kind',
   'status',
   'change_pct',
-  'frp_24h_mw',
-  'frp_prev_24h_mw',
-  'detections_24h',
-  'detections_prev_24h',
-  'peak_frp_mw',
+  'change_low_pct',
+  'change_high_pct',
+  'power_mw_per_pass',
+  'power_prev_mw_per_pass',
+  'detections_day',
+  'detections_prev_day',
+  'peak_detection_mw',
+  'latest_pass_utc',
+  'latest_pass_satellite',
+  'latest_pass_mw',
   'first_seen_utc',
   'last_seen_utc',
-  'distance_km',
   'lat',
   'lon',
-  'area_id',
+  'south',
+  'west',
+  'north',
+  'east',
+  'cameras_in_reach',
+  'distance_km',
+  'data_time_utc',
   'generated_utc',
+  'method_version',
 ]);
 
-/** The fire areas on screen as CSV, in screen order. */
-export function areasToCsv(rows, { generatedAt } = {}) {
+/** Fire areas as CSV, in the order given, each row explaining itself. */
+export function areasToCsv(rows, { generatedAt, dataTime, version } = {}) {
   const lines = [AREA_CSV_COLUMNS.join(',')];
   rows.forEach((row, index) => {
     const area = row.area;
     lines.push(
       [
         index + 1,
-        area.place?.label ?? '',
+        area.id,
+        areaName(area),
         area.place?.country ?? '',
+        area.kind,
         area.status,
         finite(area.changePct) ? area.changePct : null,
-        round(area.frp24, 1),
-        round(area.frpPrev, 1),
-        area.detections24,
+        area.changeRangePct?.[0] ?? null,
+        area.changeRangePct?.[1] ?? null,
+        round(area.powerMw, 1),
+        round(area.powerPrevMw, 1),
+        area.detections,
         area.detectionsPrev,
         round(area.peakFrp, 1),
+        isoOrEmpty(area.latestPass?.at),
+        area.latestPass?.satellite ?? '',
+        round(area.latestPass?.powerMw, 1),
         isoOrEmpty(area.firstSeen),
         isoOrEmpty(area.lastSeen),
-        round(row.distanceKm, 1),
         round(area.centroid?.lat, 4),
         round(area.centroid?.lon, 4),
-        area.id,
+        area.bounds?.south ?? null,
+        area.bounds?.west ?? null,
+        area.bounds?.north ?? null,
+        area.bounds?.east ?? null,
+        finite(area.cameras) ? area.cameras : null,
+        round(row.distanceKm, 1),
+        isoOrEmpty(dataTime),
         isoOrEmpty(generatedAt),
+        version ?? '',
       ]
         .map(csvCell)
         .join(','),
@@ -1210,26 +1360,10 @@ export function areasToCsv(rows, { generatedAt } = {}) {
   return `${lines.join('\r\n')}\r\n`;
 }
 
-/* ------------------------------------------------ cameras, alerts, outlook */
+/* ------------------------------------------------ official incidents */
 
-/** How far a camera may be from a fire and still count as "watching" it. */
-export const CAMERA_RADIUS_KM = 60;
 /** How far an official incident may be from a fire area and still match it. */
 export const OFFICIAL_MATCH_KM = 25;
-
-/** Cameras within `km` of a point, nearest first. */
-export function camerasNear(point, cameras, km = CAMERA_RADIUS_KM) {
-  if (!validPoint(point)) return [];
-  const out = [];
-  for (const camera of Array.isArray(cameras) ? cameras : []) {
-    if (!validPoint(camera)) continue;
-    // A cheap latitude test first: the camera catalog holds thousands.
-    if (Math.abs(camera.lat - point.lat) > km / 100) continue;
-    const distance = distanceKm(point, camera);
-    if (distance <= km) out.push({ camera, km: distance });
-  }
-  return out.sort((a, b) => a.km - b.km);
-}
 
 /** The nearest official incident within `km` of a point, or null. */
 export function officialNear(point, incidents, km = OFFICIAL_MATCH_KM) {
@@ -1244,12 +1378,13 @@ export function officialNear(point, incidents, km = OFFICIAL_MATCH_KM) {
   return best;
 }
 
-/** "Advice · Being controlled · 139 ha · NSW Rural Fire Service". */
+/** "Advice · Bush Fire · Being controlled · 139 ha · NSW Rural Fire Service". */
 export function officialText(incident) {
   return [
     incident.alertLevel && incident.alertLevel !== 'Not Applicable'
       ? incident.alertLevel
       : null,
+    incident.type,
     incident.status,
     finite(incident.sizeHa)
       ? `${incident.sizeHa.toLocaleString('en-US')} ha`
@@ -1258,87 +1393,6 @@ export function officialText(incident) {
   ]
     .filter(Boolean)
     .join(' · ');
-}
-
-const DANGER_RANK = Object.freeze({
-  low: 0,
-  moderate: 1,
-  high: 2,
-  very_high: 3,
-  extreme: 4,
-});
-
-/**
- * What is likely next for a fire area, from two signals: how the fire itself
- * changed over the last day, and whether the fire weather where it burns gets
- * worse or better over the next day. A rule of thumb, not a forecast.
- * @param {{status: string}} area
- * @param {?{danger: string, trend?: {direction: string, changePct: ?number}}} weather
- */
-export function fireOutlook(area, weather) {
-  const fireUp = area.status === 'growing' || area.status === 'new';
-  const fireDown = area.status === 'easing' || area.status === 'quiet';
-  const direction = weather?.trend?.direction ?? 'unknown';
-  const rank = DANGER_RANK[weather?.danger] ?? null;
-  const weatherChangePct = finite(weather?.trend?.changePct)
-    ? weather.trend.changePct
-    : null;
-  const pct =
-    weatherChangePct === null
-      ? ''
-      : ` (${weatherChangePct > 0 ? '+' : ''}${weatherChangePct}%)`;
-  const dangerWord = weather?.danger ? weather.danger.replace('_', ' ') : '';
-  if (rank === null)
-    return {
-      outlook: 'uncertain',
-      headline: 'Outlook unknown',
-      detail:
-        "Fire weather for this spot is not available, so only the fire's own trend is known.",
-      weatherChangePct,
-    };
-  const weatherUp =
-    direction === 'rising' || (direction !== 'falling' && rank >= 3);
-  const weatherDown =
-    direction === 'falling' || (direction !== 'rising' && rank <= 1);
-  const rising = direction === 'rising' ? `rising${pct}` : dangerWord;
-  const falling = direction === 'falling' ? `falling${pct}` : dangerWord;
-  if (fireUp && weatherUp)
-    return {
-      outlook: 'intensify',
-      headline: 'Likely to intensify',
-      detail: `The fire is ${area.status === 'new' ? 'new' : 'growing'} and fire weather here is ${rising} over the next 24 hours.`,
-      weatherChangePct,
-    };
-  if (fireDown && weatherDown)
-    return {
-      outlook: 'ease',
-      headline: 'Likely to keep easing',
-      detail: `The fire is ${area.status === 'quiet' ? 'quiet' : 'easing'} and fire weather is ${falling}.`,
-      weatherChangePct,
-    };
-  if (fireUp && weatherDown)
-    return {
-      outlook: 'slowing',
-      headline: 'Growing, but the weather is turning against it',
-      detail: `Fire weather is ${falling}; watch for the growth to slow.`,
-      weatherChangePct,
-    };
-  if (fireDown && weatherUp)
-    return {
-      outlook: 'flare',
-      headline:
-        area.status === 'quiet'
-          ? 'Quiet, but could reignite'
-          : 'Easing, but could flare up',
-      detail: `Fire weather is ${rising} over the next 24 hours.`,
-      weatherChangePct,
-    };
-  return {
-    outlook: 'hold',
-    headline: 'Holding steady',
-    detail: `Neither the fire nor the weather is clearly changing (fire weather ${dangerWord}, ${direction}${pct}).`,
-    weatherChangePct,
-  };
 }
 
 /* ------------------------------------------- geostationary "watch from orbit" */

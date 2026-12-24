@@ -20,6 +20,18 @@ import { PROXY_SIGNALS } from '../../src/localRequestGate.mjs';
 import { createHlsPuller } from './cctv/stream.js';
 import { googleServerApiKey } from './places/google-key.js';
 export { CCTV_FRAME_FETCH_TIMEOUT_MS, fetchCctvImageFromUpstream };
+
+/** Set by the installed proxy; see `readCctvSources`. */
+let activeCatalog = null;
+
+/**
+ * The camera catalog the CCTV proxy serves, for other providers on the same
+ * server, or [] when the proxy is not installed.
+ * @returns {Promise<Array<object>>}
+ */
+export function readCctvSources() {
+  return activeCatalog ? activeCatalog() : Promise.resolve([]);
+}
 /**
  * Vite plugin: CCTV camera proxy with source registry, frame/media serving,
  * fallback chain (upstream -> Street View -> synthetic SVG), and health tracking.
@@ -35,6 +47,7 @@ export { CCTV_FRAME_FETCH_TIMEOUT_MS, fetchCctvImageFromUpstream };
  */
 export function cctvProxy({ sourceRoot = process.cwd() } = {}) {
   const getCctvSources = createCctvCatalog({ sourceRoot });
+  activeCatalog = getCctvSources;
   /** @type {Map<string,{id:string,status:string,sourceKind:string,label:string,message:string,updatedAt:number}>} */
   const health = new Map();
   /** Cap on health map entries to prevent unbounded growth. Sized to the

@@ -2,6 +2,8 @@ import path from 'node:path';
 import https from 'node:https';
 import { promises as fsp } from 'node:fs';
 import { Readable } from 'node:stream';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 
 import {
   filterTrailing24h,
@@ -11,6 +13,7 @@ import {
 import { readResponseTextCapped } from './common/http.js';
 
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+const gzipAsync = promisify(gzip);
 
 /**
  * The per-address connection errors behind a fetch failure, or null. Node 24
@@ -159,10 +162,12 @@ let activeEntryReader = null;
 /**
  * The latest 48 h of detections the FIRMS proxy holds, refreshing them when
  * stale, or null when the proxy is not installed or has nothing yet.
+ * @param {{wait?: boolean}} [options] `wait` for a due refresh to finish
+ *   instead of taking the last good detections while it runs.
  * @returns {Promise<?{at: number, stale: boolean, mode: string, sources: Array<object>, fires: Array<object>}>}
  */
-export function readFirmsDetections() {
-  return activeEntryReader ? activeEntryReader() : Promise.resolve(null);
+export function readFirmsDetections(options) {
+  return activeEntryReader ? activeEntryReader(options) : Promise.resolve(null);
 }
 
 /**
@@ -192,6 +197,12 @@ export function readFirmsDetections() {
 export function firmsProxy() {
   const TTL_MS = 30 * 60_000;
   const STATUS_TTL_MS = 5 * 60_000;
+  // While a due refresh runs, detections up to this old are served at once:
+  // the refresh is four downloads and can take half a minute.
+  const SERVE_WHILE_REFRESHING_MS = 3 * 3_600_000;
+  const RETRY_AFTER_FAILURE_MS = 2 * 60_000;
+  // Everyone who asks within this time shares one prepared answer (17 MB).
+  const SHARED_ANSWER_MS = 5 * 60_000;
   const SOURCES = [
     'VIIRS_NOAA20_NRT',
     'VIIRS_NOAA21_NRT',
@@ -212,6 +223,9 @@ export function firmsProxy() {
   let diskChecked = false;
   /** @type {?Promise<?{at: number, sources: Array<object>, fires: Array<object>}>} single-flight refresh */
   let inflight = null;
+  let failedAt = -Infinity;
+  /** @type {?{key: string, at: number, body: Promise<Buffer>}} */
+  let shared = null;
   /** @type {?{at: number, transactions: ?{used: number, limit: number}}} mapkey_status cache */
   let statusCache = null;
   /** @type {?Promise<?{used: number, limit: number}>} */
@@ -224,7 +238,7 @@ export function firmsProxy() {
    * Fresh detections, refreshing single-flight when stale; on failure the
    * last entry marked stale, or null with nothing cached.
    */
-  async function currentEntry() {
+  async function currentEntry({ wait = false } = {}) {
     await readDiskOnce();
     const key = mapKey();
     if (!key && !keylessAllowed()) return null;
@@ -233,10 +247,13 @@ export function firmsProxy() {
       return { ...entry, stale: false };
     // Capture the promise locally BEFORE awaiting: the .finally() nulls
     // `inflight` the moment it settles.
+    if (!inflight && Date.now() - failedAt < RETRY_AFTER_FAILURE_MS && entry)
+      return { ...entry, stale: true };
     if (!inflight) {
       inflight = refreshUpstream(key)
         .then(async (fresh) => {
           mem = fresh;
+          failedAt = -Infinity;
           await writeDisk(fresh);
           return fresh;
         })
@@ -244,12 +261,15 @@ export function firmsProxy() {
           console.warn(
             `[firms-proxy] refresh failed (${err?.message || err}) — serving cache if any`,
           );
+          failedAt = Date.now();
           return null;
         })
         .finally(() => {
           inflight = null;
         });
     }
+    if (!wait && entry && Date.now() - entry.at < SERVE_WHILE_REFRESHING_MS)
+      return { ...entry, stale: false };
     const fresh = await inflight;
     if (fresh) return { ...fresh, stale: false };
     return entry ? { ...entry, stale: true } : null;
@@ -354,6 +374,29 @@ export function firmsProxy() {
     };
   }
 
+  /** The payload, gzipped once for everyone who asks within a few minutes. */
+  function sharedAnswer(entry, stale) {
+    const key = `${entry.at}:${stale}`;
+    if (
+      !shared ||
+      shared.key !== key ||
+      Date.now() - shared.at > SHARED_ANSWER_MS
+    ) {
+      const answer = {
+        key,
+        at: Date.now(),
+        body: gzipAsync(JSON.stringify(buildPayload(entry, stale)), {
+          level: 5,
+        }),
+      };
+      answer.body.catch(() => {
+        if (shared === answer) shared = null;
+      });
+      shared = answer;
+    }
+    return shared.body;
+  }
+
   /** mapkey_status transactions, cached 5 min, best-effort (null on failure). */
   function getTransactions(key) {
     const now = Date.now();
@@ -444,7 +487,20 @@ export function firmsProxy() {
         }
 
         const current = await currentEntry();
-        if (current) {
+        if (
+          current &&
+          /\bgzip\b/.test(req.headers?.['accept-encoding'] ?? '')
+        ) {
+          const body = await sharedAnswer(current, current.stale);
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'Content-Encoding': 'gzip',
+            'Content-Length': body.length,
+            Vary: 'Accept-Encoding',
+            'Cache-Control': 'no-store',
+          });
+          res.end(body);
+        } else if (current) {
           sendJson(200, buildPayload(current, current.stale));
         } else {
           sendJson(502, {

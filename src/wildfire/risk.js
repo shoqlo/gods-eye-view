@@ -68,7 +68,6 @@ const EARTH_RADIUS_KM = 6371.0088;
 const DEG = Math.PI / 180;
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-const clamp01 = (value) => clamp(value, 0, 1);
 const finite = (value) => Number.isFinite(value);
 
 /** Band for a 0–100 score. Always returns a band. */

@@ -1,148 +1,354 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { fireWatchProxy, parseFireWatchQuery } from './fireWatch.js';
+import { createFireHistory } from './fireHistory.js';
 import { placeAt } from './firePlaces.js';
+import {
+  DAY,
+  HOUR,
+  fire,
+  heartbeat,
+  pass,
+  passTime,
+} from '../../src/testSupport/fireWorld.mjs';
 
-const NOW = Date.parse('2026-12-06T06:00:00Z');
-const H = 3_600_000;
-const detection = (lat, lon, frp, hoursAgo) => {
-  const at = new Date(NOW - hoursAgo * H);
-  return {
-    lat,
-    lon,
-    frp,
-    acqDate: at.toISOString().slice(0, 10),
-    acqTime: String(at.getUTCHours() * 100 + at.getUTCMinutes()),
-  };
+const TODAY = Date.parse('2026-12-20T00:00:00Z');
+const DATA_END = TODAY + 17 * HOUR;
+const NOW = DATA_END + 3 * HOUR;
+
+const KIMBERLEY = { lat: -17.9, lon: 122.6 };
+const NSW = { lat: -33.2, lon: 150.4 };
+const GHANA = { lat: 8.0, lon: -1.2 };
+const LAGOS_FLARE = { lat: 4.6, lon: 7.0 };
+const OFFSHORE = { lat: 0, lon: -30 };
+
+/** Seven days of detections: five fires, each with its own story. */
+function detections({ to = DATA_END, extra = [] } = {}) {
+  const week = (power) =>
+    Object.fromEntries([0, -1, -2, -3, -4, -5, -6].map((d) => [d, power]));
+  return [
+    ...heartbeat({ from: TODAY - 8 * DAY, to }),
+    // Growing fourfold.
+    ...fire(KIMBERLEY, TODAY, { 0: [800, 80], '-1': [200, 20], '-2': [200, 20] }),
+    // New this afternoon.
+    ...fire(NSW, TODAY, { 0: [90, 0] }),
+    // Steady, and the strongest.
+    ...fire(GHANA, TODAY, { 0: [1500, 100], '-1': [1500, 100], '-2': [1500, 100] }),
+    // A gas flare, and something burning far out at sea.
+    ...fire(LAGOS_FLARE, TODAY, week([60, 60])),
+    ...fire(OFFSHORE, TODAY, { 0: [70, 0] }),
+    // Out since yesterday.
+    ...fire({ lat: 40.3, lon: -120.9 }, TODAY, { '-2': [300, 50] }),
+    ...extra,
+  ];
+}
+
+const CAMERAS = {
+  version: 1,
+  keepFresh() {},
+  count: (point) => (Math.abs(point.lat - NSW.lat) < 1 ? 3 : 0),
 };
 
-const FIRES = [
-  // Kimberley, Western Australia: growing.
-  detection(-17.9, 122.2, 40, 30),
-  detection(-17.9, 122.26, 90, 5),
-  detection(-17.92, 122.24, 60, 4),
-  // New South Wales: new today.
-  detection(-33.2, 150.4, 30, 3),
-  detection(-33.21, 150.41, 25, 2),
-  detection(-33.2, 150.42, 20, 2),
-];
-
-function setup(entry = { at: 1, mode: 'public', stale: false, sources: [], fires: FIRES }) {
-  const state = { entry, reads: 0, places: 0 };
+function setup({
+  entry = { at: 1, mode: 'public', stale: false, sources: ['NOAA-20'], fires: detections() },
+  cacheDir = null,
+  cameras = CAMERAS,
+  now = NOW,
+} = {}) {
+  const state = { entry, now, reads: 0, places: 0 };
   const plugin = fireWatchProxy({
     readDetections: async () => {
       state.reads += 1;
+      if (state.entry instanceof Error) throw state.entry;
       return state.entry;
     },
-    now: () => NOW,
+    history: createFireHistory({
+      cacheDir,
+      now: () => state.now,
+      seedAllowed: () => false,
+      warn: () => {},
+    }),
+    cacheDir,
+    now: () => state.now,
     lookupPlace: (lat, lon) => {
       state.places += 1;
       return placeAt(lat, lon);
     },
+    cameras,
   });
   let handler;
   plugin.configureServer({ middlewares: { use: (_path, fn) => (handler = fn) } });
   const call = async (url = '/', method = 'GET') => {
     const res = {
       headersSent: false,
-      status: 0,
-      body: '',
-      writeHead(status) {
+      writeHead(status, headers) {
         this.status = status;
+        this.headers = headers;
       },
       end(body) {
         this.body = body;
       },
     };
-    await handler({ url, method, headers: {}, socket: { remoteAddress: '127.0.0.1' } }, res);
-    return { status: res.status, json: res.body ? JSON.parse(res.body) : null };
+    await handler(
+      { url, method, headers: {}, socket: { remoteAddress: '127.0.0.1' } },
+      res,
+    );
+    const json = /json/.test(res.headers?.['Content-Type'] ?? '')
+      ? JSON.parse(res.body)
+      : null;
+    return { status: res.status, headers: res.headers, body: res.body, json };
   };
-  return { state, call };
+  return { state, call, refresh: plugin.api.refresh };
 }
 
+const countries = ({ json }) => json.areas.map((area) => area.place.country);
+
 test('the query is parsed and clamped', () => {
-  assert.deepEqual(
-    parseFireWatchQuery(
-      '?limit=5000&lat=-17.9&lon=122.2&r=99999&status=new,bogus&country=Australia&minFrp=50&q=Wales',
-    ),
-    {
-      limit: 1000,
-      near: { lat: -17.9, lon: 122.2, radiusKm: 2000 },
-      statuses: ['new'],
-      country: 'Australia',
-      minFrp: 50,
-      query: 'wales',
-    },
-  );
-  assert.deepEqual(parseFireWatchQuery('?lat=200&lon=1&limit=abc&minFrp=-3'), {
+  const base = {
     limit: 300,
     near: null,
     statuses: [],
     country: '',
-    minFrp: 0,
+    minPower: 0,
     query: '',
-  });
+    sort: 'activity',
+    quiet: false,
+    permanent: false,
+    cameras: false,
+    watch: null,
+    csv: false,
+  };
+  assert.deepEqual(parseFireWatchQuery(''), base);
+  assert.deepEqual(
+    parseFireWatchQuery(
+      '?limit=5000&lat=-17.9&lon=122.2&r=99999&status=new,bogus&country=Australia&minPower=50&q=Wales&sort=newest&quiet=1&permanent=1&cameras=1&format=csv',
+    ),
+    {
+      ...base,
+      limit: 1000,
+      near: { lat: -17.9, lon: 122.2, radiusKm: 2000 },
+      statuses: ['new'],
+      country: 'Australia',
+      minPower: 50,
+      query: 'Wales',
+      sort: 'newest',
+      quiet: true,
+      permanent: true,
+      cameras: true,
+      csv: true,
+    },
+  );
+  assert.equal(parseFireWatchQuery('?lat=1&lon=1').sort, 'distance');
+  assert.deepEqual(
+    parseFireWatchQuery('?lat=200&lon=1&limit=abc&minPower=-3&sort=toString&format=exe'),
+    base,
+  );
+  assert.deepEqual(parseFireWatchQuery('?watch=a~1~2,broken,b~95~0').watch, [
+    { id: 'a', lat: 1, lon: 2 },
+  ]);
 });
 
-
-test('lists areas worldwide, most active first, labelled with their place', async () => {
+test('fires worldwide, most powerful first, with their place and trend', async () => {
   const { call } = setup();
-  const { status, json } = await call('/');
-  assert.equal(status, 200);
-  assert.equal(json.source.mode, 'public');
-  assert.equal(json.counts.areas, 2);
+  const answer = await call('/');
+  assert.equal(answer.status, 200);
   assert.deepEqual(
-    json.areas.map((area) => [area.place.label, area.status]),
+    answer.json.areas.map((area) => [
+      area.place.state ?? area.place.country,
+      area.status,
+      area.changePct,
+    ]),
     [
-      ['Western Australia, Australia', 'growing'],
-      ['New South Wales, Australia', 'new'],
+      [answer.json.areas[0].place.state, 'steady', 0],
+      ['Western Australia', 'growing', 300],
+      ['New South Wales', 'new', null],
     ],
   );
-  assert.equal(json.areas[0].points, undefined, 'the list carries no drawing points');
-  assert.ok(json.limitations.some((line) => /not confirmed wildfires/.test(line)));
+  assert.equal(answer.json.areas[0].place.country, 'Ghana');
+  assert.deepEqual(answer.json.counts, {
+    burning: 3,
+    quiet: 1,
+    permanent: 2,
+    byStatus: { new: 1, back: 0, growing: 1, steady: 1, easing: 0, quiet: 1 },
+    withCameras: 1,
+    matched: 3,
+    returned: 3,
+  });
+  assert.deepEqual(answer.json.countries, [
+    { name: 'Australia', count: 2 },
+    { name: 'Ghana', count: 1 },
+  ]);
+  assert.equal(answer.json.dataTime, DATA_END);
+  const [first] = answer.json.areas;
+  assert.equal(first.points, undefined, 'the list carries no drawing points');
+  assert.equal(first.cellKeys, undefined);
+  assert.equal(first.history.powerMw.length, 14);
+  assert.ok(answer.json.limitations.some((line) => /not confirmed wildfires/.test(line)));
+  assert.ok(answer.json.limitations.some((line) => /does not predict/.test(line)));
 });
 
-test('a place filter keeps nearby areas and says how far each is', async () => {
+test('volcanoes, flares and heat at sea are apart, and can be asked for', async () => {
   const { call } = setup();
-  const { json } = await call('/?lat=-17.96&lon=122.24&r=100');
-  assert.equal(json.counts.matched, 1);
-  assert.ok(json.areas[0].distanceKm < 10);
-  const country = await call('/?country=Australia&q=new%20south');
-  assert.deepEqual(
-    country.json.areas.map((area) => area.place.label),
-    ['New South Wales, Australia'],
+  const all = await call('/?permanent=1&quiet=1');
+  const kinds = Object.fromEntries(
+    all.json.areas.map((area) => [area.place.country ?? 'sea', area.kind]),
   );
-  assert.equal((await call('/?minFrp=100')).json.counts.matched, 1);
-  const statusOnly = await call('/?status=new');
-  assert.deepEqual(statusOnly.json.areas.map((area) => area.status), ['new']);
+  assert.equal(kinds.Nigeria, 'permanent');
+  assert.equal(kinds.sea, 'permanent');
+  assert.equal(kinds.Ghana, 'fire');
+  assert.ok(all.json.areas.some((area) => area.status === 'quiet'));
 });
 
-test('areas are rebuilt only when the detections change, and places are looked up once', async () => {
-  const { state, call } = setup();
-  const first = await call('/');
-  await call('/?limit=1');
-  await call('/');
-  const placesAfter = state.places;
-  assert.equal((await call('/')).json.generatedAt, first.json.generatedAt);
-  assert.equal(state.places, placesAfter);
-  state.entry = { ...state.entry, at: 2, fires: FIRES.slice(0, 3) };
-  const rebuilt = await call('/');
-  assert.equal(rebuilt.json.counts.areas, 1);
+test('filters look at every fire in the world, not the first page', async () => {
+  const { call } = setup();
+  assert.deepEqual(countries(await call('/?limit=1')), ['Ghana']);
+  assert.equal((await call('/?limit=1')).json.counts.matched, 3);
+  assert.deepEqual(countries(await call('/?limit=1&country=Australia')), ['Australia']);
+  assert.equal((await call('/?q=new%20south')).json.areas[0].place.state, 'New South Wales');
+  assert.equal((await call('/?q=ghana')).json.counts.matched, 1);
+  assert.equal((await call('/?minPower=100')).json.counts.matched, 2);
+  assert.deepEqual(
+    (await call('/?status=new,growing')).json.areas.map((area) => area.status),
+    ['growing', 'new'],
+  );
+  assert.deepEqual(countries(await call('/?cameras=1')), ['Australia']);
+  // "Newest" and "most power gained" are worldwide orders too.
+  assert.equal((await call('/?sort=newest&limit=1')).json.areas[0].status, 'new');
+  assert.equal((await call('/?sort=change&limit=1')).json.areas[0].status, 'growing');
+});
+
+test('near a place: within the distance, nearest first, quiet ones on request', async () => {
+  const { call } = setup();
+  const near = await call('/?lat=-17.96&lon=122.24&r=100');
+  assert.equal(near.json.counts.matched, 1);
+  assert.ok(near.json.areas[0].distanceKm > 30 && near.json.areas[0].distanceKm < 50);
+  assert.equal((await call('/?lat=40.3&lon=-120.9&r=50')).json.counts.matched, 0);
+  assert.equal((await call('/?lat=40.3&lon=-120.9&r=50&quiet=1')).json.counts.matched, 1);
+});
+
+test('the CSV holds every match, whatever the page limit', async () => {
+  const { call } = setup();
+  const csv = await call('/?limit=1&format=csv&permanent=1&quiet=1');
+  assert.equal(csv.status, 200);
+  assert.match(csv.headers['Content-Type'], /text\/csv/);
+  assert.match(csv.headers['Content-Disposition'], /fire-areas-2026-12-20T1700Z\.csv/);
+  const lines = csv.body.trimEnd().split('\r\n');
+  assert.equal(lines.length, 1 + 6);
+  assert.match(lines[0], /^\ufeffrank,area_id,place,country,kind,status,change_pct/);
+});
+
+test('followed fires are found anywhere, by name or by where they were', async () => {
+  const { call } = setup();
+  const list = (await call('/?quiet=1&limit=1000')).json.areas;
+  const quiet = list.find((area) => area.status === 'quiet');
+  const ghana = list.find((area) => area.place.country === 'Ghana');
+  const watch = [
+    `${quiet.id}~40.3~-120.9`,
+    `renamed~${ghana.centroid.lat + 0.02}~${ghana.centroid.lon}`,
+    'gone~10~10',
+  ].join(',');
+  const { json } = await call(`/?watch=${encodeURIComponent(watch)}`);
+  assert.deepEqual(json.followed, [
+    { id: quiet.id, areaId: quiet.id },
+    { id: 'renamed', areaId: ghana.id },
+    { id: 'gone', areaId: null },
+  ]);
+  assert.equal(json.counts.matched, 2, 'the quiet one stays listed');
+  const narrowed = await call(`/?watch=${encodeURIComponent(watch)}&minPower=100`);
+  assert.deepEqual(countries(narrowed), ['Ghana'], 'the page’s filters still apply');
+  assert.equal(narrowed.json.followed.length, 3);
 });
 
 test('one area comes with its detections for drawing', async () => {
   const { call } = setup();
-  const list = await call('/');
-  const id = list.json.areas[0].id;
+  const { id } = (await call('/')).json.areas[1];
   const detail = await call(`/area?id=${encodeURIComponent(id)}`);
   assert.equal(detail.status, 200);
   assert.equal(detail.json.area.id, id);
-  assert.equal(detail.json.area.points.length, 3);
+  // Two satellites, four passes, ten detections each: the last two and a bit
+  // days. Older ones only add to the history.
+  assert.equal(detail.json.area.points.length, 80);
   assert.equal((await call('/area?id=nope')).status, 404);
 });
 
+test('areas are rebuilt only when detections change, and keep their names', async () => {
+  const { state, call, refresh } = setup();
+  const first = await call('/');
+  const placesAfter = state.places;
+  state.now += 10 * 60_000;
+  await refresh();
+  assert.equal((await call('/')).json.generatedAt, first.json.generatedAt);
+  assert.equal(state.places, placesAfter);
+
+  // The next delivery: this evening's data, with the NSW fire seen again.
+  const to = TODAY + DAY + 4 * HOUR;
+  state.now = to + 3 * HOUR;
+  state.entry = {
+    ...state.entry,
+    at: 2,
+    fires: detections({
+      to,
+      extra: pass(NSW, passTime(TODAY + DAY, NSW.lon, 'night'), 200),
+    }),
+  };
+  await refresh();
+  const second = await call('/');
+  assert.equal(second.json.dataTime, to);
+  const nsw = (answer) =>
+    answer.json.areas.find((area) => area.place.state === 'New South Wales');
+  assert.equal(nsw(second).id, nsw(first).id);
+  assert.ok(nsw(second).lastSeen > nsw(first).lastSeen);
+});
+
+test('names survive a restart', async (t) => {
+  const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'fire-watch-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  const before = (await setup({ cacheDir }).call('/')).json.areas.map((area) => area.id);
+  const after = (await setup({ cacheDir }).call('/')).json.areas.map((area) => area.id);
+  assert.deepEqual(after, before);
+});
+
+test('a failing feed keeps the last fires, marked as stale', async () => {
+  const { state, call, refresh } = setup();
+  await call('/');
+  state.entry = { ...state.entry, stale: true };
+  await refresh();
+  const stale = await call('/');
+  assert.equal(stale.status, 200);
+  assert.equal(stale.json.source.stale, true);
+  assert.equal(stale.json.counts.burning, 3);
+  const { warn } = console;
+  console.warn = () => {};
+  try {
+    state.entry = new Error('unreachable');
+    await refresh();
+  } finally {
+    console.warn = warn;
+  }
+  assert.equal((await call('/')).status, 200);
+});
+
+test('many people asking at once cause one build', async () => {
+  const { state, call } = setup();
+  const answers = await Promise.all(Array.from({ length: 40 }, () => call('/')));
+  assert.ok(answers.every((answer) => answer.status === 200));
+  assert.equal(state.reads, 1);
+});
+
+test('unknown camera lists are "not known", never "none"', async () => {
+  const { call } = setup({
+    cameras: { version: null, keepFresh() {}, count: () => null },
+  });
+  const { json } = await call('/');
+  assert.equal(json.counts.withCameras, null);
+  assert.equal(json.areas[0].cameras, null);
+});
+
 test('unknown routes, writes and missing detections are refused cleanly', async () => {
-  const { call } = setup(null);
+  const { call } = setup({ entry: null });
   assert.equal((await call('/')).status, 502);
   assert.equal((await call('/', 'POST')).status, 405);
   assert.equal((await call('/elsewhere')).status, 404);

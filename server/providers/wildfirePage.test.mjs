@@ -9,6 +9,7 @@ import {
   WILDFIRE_PAGE_CSP,
   WILDFIRE_PAGE_HTML,
   WILDFIRE_PAGE_PATH,
+  contactLink,
   wildfirePage,
 } from './wildfirePage.js';
 import { RISK_BANDS } from '../../src/wildfire/risk.js';
@@ -123,6 +124,38 @@ test('the document has no inline script', () => {
   assert.doesNotMatch(WILDFIRE_PAGE_HTML, /\son[a-z]+="/i, 'no inline event handlers');
 });
 
+test('"Report a problem" appears only for a real address', () => {
+  assert.equal(contactLink(''), '');
+  assert.equal(contactLink(undefined), '');
+  assert.equal(
+    contactLink('help@example.org'),
+    '<a href="mailto:help@example.org?subject=Wildfire%20Watch">Report a problem</a>',
+  );
+  assert.equal(
+    contactLink('https://example.org/form?a=1&b=2'),
+    '<a href="https://example.org/form?a=1&amp;b=2">Report a problem</a>',
+  );
+  for (const bad of [
+    'javascript:alert(1)',
+    'http://example.org',
+    'https://x"onclick="alert(1)',
+    '"><script>@x.org',
+    'a@b.c?bcc=everyone@example.org',
+  ])
+    assert.equal(contactLink(bad), '', bad);
+  const served = (contact) => {
+    let handler;
+    wildfirePage({ contact }).configureServer({
+      middlewares: { use: (_path, fn) => (handler = fn) },
+    });
+    const { req, res } = exchange();
+    handler(req, res);
+    return res.body;
+  };
+  assert.match(served('help@example.org'), /Report a problem<\/a>/);
+  assert.doesNotMatch(served(''), /Report a problem/);
+});
+
 test('the page script parses', () => {
   for (const file of [APP_FILE, FINDER_FILE]) {
     const result = spawnSync(process.execPath, ['--check', file.pathname], {
@@ -162,9 +195,8 @@ test('the page reads only its own fire, weather, place and camera routes', () =>
     (match) => match[0],
   );
   assert.deepEqual([...new Set(endpoints)].sort(), [
-    '/api/cctv/frame',
-    '/api/cctv/sources',
     '/api/fire-alerts',
+    '/api/fire-cameras',
     '/api/fire-risk',
     '/api/fire-watch',
     '/api/fire-weather',
@@ -232,21 +264,25 @@ test('the scripts reach only the outside hosts the policy names', () => {
 test('the location view asks NASA for the layers it promises', () => {
   for (const layer of [
     'HLS_S30_Nadir_BRDF_Adjusted_Reflectance',
-    'VIIRS_SNPP_CorrectedReflectance_TrueColor',
-    'VIIRS_SNPP_CorrectedReflectance_BandsM11-I2-I1',
-    'VIIRS_SNPP_Thermal_Anomalies_375m_All',
+    'VIIRS_NOAA20_CorrectedReflectance_TrueColor',
+    'VIIRS_NOAA21_CorrectedReflectance_TrueColor',
+    'VIIRS_NOAA20_CorrectedReflectance_BandsM11-I2-I1',
+    'VIIRS_NOAA20_Thermal_Anomalies_375m_All',
   ]) {
     assert.ok(APP_JS.includes(layer), `page must request ${layer}`);
   }
+  // Suomi NPP stopped sending images in 2026; its layers are blank.
+  assert.doesNotMatch(APP_JS, /VIIRS_SNPP/);
 });
 
 test('the location view is honest about what it is and who supplies it', () => {
   assert.match(APP_JS, /not live video/);
   assert.match(WILDFIRE_PAGE_HTML, /NASA GIBS/);
   assert.match(SERVED, /ALERTCalifornia/);
-  assert.match(SERVED, /Cameras exist only in some regions/);
+  assert.match(SERVED, /Cameras exist only where an operator publishes them/);
   assert.match(SERVED, /not a confirmed wildfire|not confirmed wildfires|not proof of a wildfire/);
-  assert.match(APP_JS, /may not be looking at the fire/);
+  assert.match(APP_JS, /Road cameras mostly show road/);
+  assert.match(WILDFIRE_PAGE_HTML, /does <em>not<\/em> predict the next/);
 });
 
 test('nothing served builds markup from strings', () => {

@@ -1,14 +1,119 @@
 // The finder page end to end over happy-dom: the real markup from the server
-// route, the real page script, and a fake fetch standing in for the APIs.
+// route and the real page script, talking to the real fire-list, camera and
+// alert handlers. Only what lies beyond this server is made up: NASA's
+// detections, the agency feed, the camera lists, the forecast and the map.
 import '../testSupport/registerDom.mjs';
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { mock } from 'node:test';
+import { assertSameNode } from '../testSupport/domAssert.mjs';
+import { fireAlertsProxy } from '../../server/providers/fireAlerts.js';
+import {
+  createFireCameras,
+  fireCamerasProxy,
+} from '../../server/providers/fireCameras.js';
+import { createFireHistory } from '../../server/providers/fireHistory.js';
+import { placeAt } from '../../server/providers/firePlaces.js';
+import { fireWatchProxy } from '../../server/providers/fireWatch.js';
 import { WILDFIRE_PAGE_HTML } from '../../server/providers/wildfirePage.js';
+import {
+  DAY,
+  HOUR,
+  fire,
+  heartbeat,
+  pass,
+  passTime,
+} from '../testSupport/fireWorld.mjs';
 import { RISK_BANDS } from './risk.js';
 
-const NOW = Date.now();
-const H = 3_600_000;
-const DAY = 24 * H;
+const TODAY = Date.parse('2026-12-20T00:00:00Z');
+const DATA_END = TODAY + 17 * HOUR;
+const NOW = DATA_END + 3 * HOUR;
+mock.timers.enable({ apis: ['Date'], now: NOW });
+
+/* --------------------------------------------------------- the world */
+
+const KIMBERLEY = { lat: -17.9, lon: 122.6 };
+const NSW = { lat: -33.2, lon: 150.4 };
+const GHANA = { lat: 8.0, lon: -1.2 };
+const CALIFORNIA = { lat: 40.3, lon: -120.9 };
+/** Enough small fires to need a second page. */
+const AMAZON = Array.from({ length: 130 }, (_, i) => ({
+  lat: -5 - Math.floor(i / 13) * 0.4,
+  lon: -60 + (i % 13) * 0.4,
+  pixels: 3,
+}));
+
+function detections(to = DATA_END, extra = []) {
+  return [
+    ...heartbeat({ from: TODAY - 8 * DAY, to }),
+    ...fire(GHANA, TODAY, { 0: [1500, 100], '-1': [1500, 100], '-2': [1500, 100] }),
+    ...fire(KIMBERLEY, TODAY, { 0: [800, 80], '-1': [200, 20], '-2': [200, 20] }),
+    ...fire(NSW, TODAY, { 0: [90, 0] }),
+    ...fire(CALIFORNIA, TODAY, { '-2': [300, 50] }),
+    ...AMAZON.flatMap((place) => fire(place, TODAY, { '-1': [30, 0] })),
+    ...extra,
+  ];
+}
+
+let delivery = {
+  at: 1,
+  mode: 'public',
+  stale: false,
+  sources: ['NOAA-20', 'NOAA-21'],
+  fires: detections(),
+};
+const cameras = createFireCameras({
+  fetchImpl: async () => new Response('{"features":[]}'),
+  readCatalog: async () => [
+    { id: 'nsw-1', name: 'Great Western Hwy at Katoomba', lat: -33.3, lon: 150.35, credit: 'Live Traffic NSW' },
+    { id: 'nsw-dead', name: 'Bells Line of Road', lat: -33.28, lon: 150.45, credit: 'Live Traffic NSW' },
+    { id: 'tallinn', name: 'Tallinn', lat: 59.4, lon: 24.7, credit: 'Tallinn' },
+  ],
+});
+const fireWatch = fireWatchProxy({
+  readDetections: async () => delivery,
+  history: createFireHistory({
+    cacheDir: null,
+    seedAllowed: () => false,
+    warn: () => {},
+  }),
+  cacheDir: null,
+  cameras,
+  // A place name that tries to be markup.
+  lookupPlace: (lat, lon) => {
+    const place = placeAt(lat, lon);
+    return place.country === 'Ghana' ? { ...place, near: '<b>Kintampo</b>' } : place;
+  },
+});
+const fireAlerts = fireAlertsProxy({
+  feeds: [
+    {
+      id: 'nsw-rfs',
+      agency: 'NSW Rural Fire Service',
+      region: 'New South Wales, Australia',
+      url: 'https://example.invalid/feed',
+      map: (body) => body,
+    },
+  ],
+  fetchImpl: async () =>
+    new Response(
+      JSON.stringify([
+        {
+          id: 'nsw-rfs:1',
+          agency: 'NSW Rural Fire Service',
+          title: 'BELLS LINE OF ROAD',
+          alertLevel: 'Watch and Act',
+          status: 'Out of control',
+          type: 'Bush Fire',
+          sizeHa: 850,
+          updated: new Date(NOW - HOUR).toISOString(),
+          lat: -33.21,
+          lon: 150.41,
+          link: 'https://www.rfs.nsw.gov.au/fire-information/fires-near-me',
+        },
+      ]),
+    ),
+});
 
 const band = (id) => RISK_BANDS.find((entry) => entry.id === id);
 const zone = (fields) => ({
@@ -19,15 +124,18 @@ const zone = (fields) => ({
   confidence: 'medium',
   flags: [],
   components: { hazard: 40, exposure: 10, wind: 45, recency: 85 },
+  exposureDetail: { withinRadius: 0, downwind: 0, nearestKm: null },
   ...fields,
 });
-
-const PAYLOAD = {
+const RISK = {
   generatedAt: NOW - 180_000,
   riskVersion: '1.0.0',
   bands: RISK_BANDS.map(({ id, label, min, colour }) => ({ id, label, min, colour })),
   counts: { scored: 3, returned: 3, truncated: false },
-  conditions: { perimeters: { status: 'ok', fetchedAt: NOW - 120_000 }, wind: { status: 'ok' } },
+  conditions: {
+    perimeters: { status: 'ok', fetchedAt: NOW - 120_000 },
+    wind: { status: 'ok' },
+  },
   zones: [
     zone({
       id: 'park',
@@ -55,7 +163,6 @@ const PAYLOAD = {
       containedPct: null,
       discoveredAt: NOW - 20 * DAY,
       centroid: { lat: 41.85, lon: -123.9 },
-      exposureDetail: { withinRadius: 0, downwind: 0, nearestKm: null },
       reasons: ['little containment'],
     }),
     zone({
@@ -69,151 +176,106 @@ const PAYLOAD = {
       containedPct: 5,
       discoveredAt: NOW - 2 * DAY,
       centroid: { lat: 43.9, lon: -122.6 },
-      exposureDetail: { withinRadius: 0, downwind: 0, nearestKm: null },
       reasons: ['no acute signal in the current record'],
     }),
   ],
 };
+const WEATHER = {
+  status: 'ready',
+  assessment: {
+    danger: 'very_high',
+    peak_24h: { time: '2026-12-20T22:00:00.000Z', ffwi: 58.3 },
+    red_flag_hours_24h: 3,
+    drivers: ['humidity down to 11%', 'wind 38 km/h'],
+    trend: { direction: 'rising', changePct: 45, pastPeakFfwi: 40, nextPeakFfwi: 58 },
+  },
+};
+const PLACES = {
+  status: 'ok',
+  results: [
+    {
+      geometry: { location: { lat: 40.5865, lng: -122.3917 } },
+      formatted_address: 'Redding, Shasta County, California, United States',
+    },
+    {
+      geometry: { location: { lat: 38.1, lng: -122.1 } },
+      formatted_address: 'Redding Street, Somewhere, California, United States',
+    },
+  ],
+};
 
-const area = (id, lat, lon, fields) => ({
-  id,
-  centroid: { lat, lon },
-  bounds: { south: lat - 0.1, north: lat + 0.1, west: lon - 0.1, east: lon + 0.1 },
-  frpPrev: 1000,
-  detectionsPrev: 40,
-  peakFrp: 300,
-  cells24: 6,
-  cellsPrev: 4,
-  spreadChangePct: 50,
-  firstSeen: NOW - 40 * H,
-  lastSeen: NOW - 3 * H,
-  timeline: Array.from({ length: 16 }, (_, i) => [i % 4 ? 0 : 10, i % 4 ? 0 : i * 20]),
-  ...fields,
-});
+/* -------------------------------------------------------- the server */
 
-// The fire-watch answer; `detections` lets a later refresh show growth.
-let kimberleyDetections = 154;
-const areas = () => [
-  area('fa_kimberley', -18.07, 123.0, {
-    frp24: 11179,
-    detections24: kimberleyDetections,
-    status: 'growing',
-    changePct: 937,
-    place: { label: 'Western Australia, Australia', country: 'Australia' },
-  }),
-  area('fa_sudan', 6.95, 27.7, {
-    frp24: 9169,
-    detections24: 483,
-    status: 'easing',
-    changePct: -40,
-    place: { label: '<b>Western Bahr el Ghazal</b>, S. Sudan', country: 'S. Sudan' },
-  }),
-  area('fa_nsw', -33.2, 150.4, {
-    frp24: 50,
-    detections24: 4,
-    status: 'new',
-    changePct: null,
-    firstSeen: NOW - 5 * H,
-    place: { label: 'New South Wales, Australia', country: 'Australia' },
-  }),
-];
-
-function distance(a, b) {
-  const r = Math.PI / 180;
-  const s =
-    Math.sin(((b.lat - a.lat) * r) / 2) ** 2 +
-    Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lon - a.lon) * r) / 2) ** 2;
-  return 6371 * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
+function mounted(plugin) {
+  let handler;
+  plugin.configureServer({ middlewares: { use: (_path, fn) => (handler = fn) } });
+  return (url) =>
+    new Promise((resolve) => {
+      const res = {
+        headersSent: false,
+        writeHead(status, headers) {
+          this.status = status;
+          this.headers = headers;
+        },
+        end(body) {
+          resolve(new Response(body, { status: this.status, headers: this.headers }));
+        },
+      };
+      handler(
+        { url: url || '/', method: 'GET', headers: {}, socket: { remoteAddress: '127.0.0.1' } },
+        res,
+      );
+    });
 }
+const routes = {
+  '/api/fire-watch': mounted(fireWatch),
+  '/api/fire-cameras': mounted(fireCamerasProxy({ cameras })),
+  '/api/fire-alerts': mounted(fireAlerts),
+};
 
 const requests = [];
+let fireListDown = false;
 globalThis.fetch = async (input) => {
   const url = String(input);
   requests.push(url);
   const reply = (body, status = 200) =>
-    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-  if (url.startsWith('/api/fire-risk')) return reply(PAYLOAD);
-  if (url.startsWith('/api/fire-watch/area')) {
-    const id = new URL(url, 'http://x').searchParams.get('id');
-    const found = areas().find((entry) => entry.id === id);
-    return found
-      ? reply({ area: { ...found, points: [[found.centroid.lat, found.centroid.lon, 120, NOW - H]] } })
-      : reply({ error: 'unknown_area' }, 404);
-  }
-  if (url.startsWith('/api/fire-watch')) {
-    const params = new URL(url, 'http://x').searchParams;
-    let list = areas();
-    if (params.has('lat')) {
-      const point = { lat: Number(params.get('lat')), lon: Number(params.get('lon')) };
-      list = list.filter((entry) => distance(point, entry.centroid) <= Number(params.get('r')));
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'content-type': 'application/json' },
+    });
+  for (const [mount, handle] of Object.entries(routes))
+    if (url.startsWith(mount)) {
+      if (fireListDown && mount === '/api/fire-watch')
+        return reply({ error: 'fire_detections_unavailable' }, 502);
+      return handle(url.slice(mount.length));
     }
-    return reply({
-      generatedAt: NOW - 60_000,
-      source: { mode: 'public', fetchedAt: NOW - 600_000, stale: false },
-      counts: { areas: 3, matched: list.length, returned: list.length },
-      areas: list,
-    });
-  }
-  if (url.startsWith('/api/fire-alerts'))
-    return reply({
-      sources: [{ id: 'nsw-rfs', ok: true }],
-      incidents: [
-        {
-          id: 'nsw-rfs:1',
-          agency: 'NSW Rural Fire Service',
-          title: 'BELLS LINE OF ROAD',
-          alertLevel: 'Watch and Act',
-          status: 'Out of control',
-          sizeHa: 850,
-          updated: '6 Dec 2026 09:11',
-          lat: -33.21,
-          lon: 150.41,
-          link: 'https://www.rfs.nsw.gov.au/fire-information/fires-near-me',
-        },
-      ],
-    });
-  if (url.startsWith('/api/cctv/sources'))
-    return reply({
-      sources: [
-        { id: 'nsw-1', name: 'Great Western Hwy at Katoomba', lat: -33.3, lon: 150.35, feedType: 'image', credit: 'Live Traffic NSW' },
-        { id: 'far-away', name: 'Tallinn', lat: 59.4, lon: 24.7, feedType: 'image' },
-      ],
-    });
-  if (url.startsWith('https://cameras.alertcalifornia.org')) return reply({ features: [] });
-  if (url.startsWith('/api/fire-weather'))
-    return reply({
-      status: 'ready',
-      assessment: {
-        danger: 'very_high',
-        peak_24h: { time: '2026-08-14T22:00:00.000Z', ffwi: 58.3 },
-        red_flag_hours_24h: 3,
-        drivers: ['humidity down to 11%', 'wind 38 km/h'],
-        trend: { direction: 'rising', changePct: 45, pastPeakFfwi: 40, nextPeakFfwi: 58 },
+  if (url.startsWith('/api/fire-risk')) return reply(RISK);
+  if (url.startsWith('/api/fire-weather')) return reply(WEATHER);
+  if (url.startsWith('/api/geocode')) return reply(PLACES);
+  if (url.startsWith('/api/cctv/frame/'))
+    return new Response(new Uint8Array(64), {
+      headers: {
+        'content-type': 'image/jpeg',
+        // A dead camera is answered with a drawing, and the header says so.
+        'x-cctv-source': url.includes('nsw-1') ? 'upstream-image' : 'synthetic',
       },
-    });
-  if (url.startsWith('/api/geocode'))
-    return reply({
-      status: 'ok',
-      results: [
-        {
-          geometry: { location: { lat: 40.5865, lng: -122.3917 } },
-          formatted_address: 'Redding, Shasta County, California, United States',
-        },
-        {
-          geometry: { location: { lat: 38.1, lng: -122.1 } },
-          formatted_address: 'Redding Street, Somewhere, California, United States',
-        },
-      ],
     });
   return reply({ error: 'not found' }, 404);
 };
-// The page refreshes on an interval; the test keeps the callbacks and runs the
-// five-minute refresh itself (the first interval the page registers).
+const lastRequest = (start) => requests.filter((url) => url.startsWith(start)).at(-1);
+
+/* ---------------------------------------------------------- the page */
+
+URL.createObjectURL = () => 'blob:picture';
+URL.revokeObjectURL = () => {};
 const intervals = [];
-globalThis.setInterval = (callback) => {
-  intervals.push(callback);
+globalThis.setInterval = (callback, ms) => {
+  intervals.push({ callback, ms });
   return intervals.length;
 };
+/** What the page does every five minutes. */
+const fiveMinutes = () =>
+  intervals.find((entry) => entry.ms === 5 * 60_000).callback();
 
 document.body.innerHTML = WILDFIRE_PAGE_HTML.slice(
   WILDFIRE_PAGE_HTML.indexOf('<body>') + '<body>'.length,
@@ -221,137 +283,323 @@ document.body.innerHTML = WILDFIRE_PAGE_HTML.slice(
 );
 history.replaceState(null, '', '/wildfire');
 localStorage.setItem('gev.fire-watch.watched', JSON.stringify(['smith']));
+// A watchlist saved by the previous version: a fire that is now quiet, under
+// a name the server no longer uses, and one where nothing burns any more.
+localStorage.setItem(
+  'gev.fire-watch.areas',
+  JSON.stringify([
+    { id: 'fa_old_name', ...CALIFORNIA, label: 'Lassen fire', detections24: 5 },
+    { id: 'fa_gone', lat: 10, lon: 10, label: 'Old fire in Nigeria', detections24: 5 },
+  ]),
+);
 
 async function settle(predicate, label) {
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 400; i++) {
     if (predicate()) return;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   assert.fail(`timed out waiting for ${label}`);
 }
 
-const text = (id) => document.getElementById(id).textContent;
+const $ = (id) => document.getElementById(id);
+const text = (id) => $(id).textContent;
 const incidentRows = () => [...document.querySelectorAll('#results li.row')];
 const areaRows = () => [...document.querySelectorAll('#areas li.row')];
+const names = () => areaRows().map((row) => row.querySelector('.name').firstChild.textContent);
+const rowNamed = (pattern) =>
+  areaRows().find((row) => pattern.test(row.querySelector('.name').textContent));
 const goal = (id) => document.querySelector(`[data-goal="${id}"]`);
 const count = (id) => document.querySelector(`[data-count="${id}"]`).textContent;
+const button = (host, label) =>
+  [...host.querySelectorAll('button')].find((node) => node.textContent === label);
+function choose(id, value) {
+  $(id).value = value;
+  $(id).dispatchEvent(new Event('change'));
+}
+function open(row) {
+  const details = row.querySelector('details');
+  details.open = true;
+  details.dispatchEvent(new Event('toggle'));
+  return row.querySelector('.detail');
+}
+/** The worldwide list, whatever its length: old fires go quiet as days pass. */
+const worldwide = () => /burning worldwide/.test(text('areas-summary'));
+const listed = (predicate, label) =>
+  settle(() => $('areas').getAttribute('aria-busy') === 'false' && predicate(), label);
 
+// The hosted server reads the camera lists as it starts.
+await cameras.refresh();
 await import('./finderPage.js');
-await settle(() => areaRows().length > 0 && incidentRows().length === 0 && text('status').includes('US incidents'), 'the first view');
+await settle(
+  () => areaRows().length > 0 && /US incidents ranked/.test(text('status')),
+  'the first view',
+);
 
-test('the page opens on live fires worldwide, most active first', () => {
-  assert.match(text('status'), /^3 fire areas worldwide from satellites, read 10 min ago · 3 US incidents ranked/);
-  assert.deepEqual(areaRows().map((row) => row.dataset.id), ['fa_kimberley', 'fa_sudan', 'fa_nsw']);
-  assert.equal(text('areas-summary'), '3 fire areas burning worldwide · most active first');
-  assert.equal(document.getElementById('incidents-section').hidden, true);
-  const first = areaRows()[0].textContent;
-  assert.match(first, /GROWING/);
-  assert.match(first, /Western Australia, Australia/);
-  assert.match(first, /Growing \+937%/);
-  assert.match(first, /11,179 MW in 24 h · 154 detections/);
-  assert.equal(areaRows()[0].querySelectorAll('svg.spark rect').length, 16);
+test('the page opens on fires worldwide, most powerful first', () => {
+  assert.match(
+    text('status'),
+    /^133 fire areas burning worldwide · newest satellite detection 3 h ago · 3 US incidents ranked/,
+  );
+  assert.equal(
+    text('areas-summary'),
+    '133 fire areas burning worldwide · most powerful first · showing 100',
+  );
+  assert.equal($('incidents-section').hidden, true);
+  assert.equal(areaRows().length, 100);
+  const [ghana, kimberley, nsw] = areaRows().map((row) => row.textContent);
+  assert.match(ghana, /NO CLEAR CHANGE/);
+  assert.match(ghana, /\+?±0% on the day before, but could be −\d+% to \+\d+%/);
+  assert.match(kimberley, /GROWING/);
+  assert.match(kimberley, /Western Australia, Australia/);
+  assert.match(kimberley, /\+300% on the day before/);
+  assert.match(kimberley, /440 MW per satellite pass/);
+  assert.match(nsw, /NEW/);
+  assert.equal(areaRows()[0].querySelectorAll('.spark i').length, 14);
 });
 
-test('each goal shows its count', () => {
-  assert.equal(count('world'), '3 areas');
-  assert.equal(count('growing'), '2 areas');
+test('each goal shows its count, from the whole world', () => {
+  assert.equal(count('world'), '133 areas');
+  assert.equal(count('growing'), '132 areas');
+  assert.equal(count('cameras'), '1 area');
   assert.equal(count('near'), 'choose a place');
   assert.equal(count('attention'), '3 fires');
   assert.equal(count('assets'), '1 fire');
+  assert.equal(count('watched'), '2 areas · 1 fire');
 });
 
-test('"Growing now" lists new areas first, then the biggest rise', () => {
+test('"Show more" brings the rest of the list', async () => {
+  assert.equal($('more-areas').hidden, false);
+  assert.equal(text('more-areas'), 'Show 33 more');
+  $('more-areas').click();
+  await listed(() => areaRows().length === 133, 'the whole list');
+  assert.equal($('more-areas').hidden, true);
+});
+
+test('names from outside are shown as text, never run as markup', () => {
+  const ghana = rowNamed(/Kintampo/);
+  assert.equal(ghana.querySelector('.name b'), null);
+  assert.match(ghana.querySelector('.name').textContent, /^<b>Kintampo<\/b>, /);
+});
+
+test('"Growing now" asks for new, relit and growing fires, biggest gain first', async () => {
   goal('growing').click();
-  assert.deepEqual(areaRows().map((row) => row.dataset.id), ['fa_nsw', 'fa_kimberley']);
+  await listed(() => /new, burning again or growing/.test(text('areas-summary')), 'the list');
+  const asked = new URL(lastRequest('/api/fire-watch?'), 'http://x').searchParams;
+  assert.equal(asked.get('status'), 'new,back,growing');
+  assert.equal(asked.get('sort'), 'change');
+  assert.match(names()[0], /Western Australia/);
   assert.match(location.search, /goal=growing/);
-  assert.equal(text('areas-summary'), '2 new or growing fire areas · biggest rise first');
 });
 
-test('area names from the feed are shown as text, never run as markup', () => {
+test('a filter searches every fire, not the ones on screen', async () => {
   goal('world').click();
-  const sudan = areaRows().find((row) => row.dataset.id === 'fa_sudan');
-  assert.equal(sudan.querySelector('b'), null);
-  assert.match(sudan.querySelector('.name').textContent, /<b>Western Bahr el Ghazal<\/b>/);
+  await listed(() => areaRows().length === 100, 'the worldwide list');
+  assert.deepEqual(
+    [...$('country').options].map((entry) => entry.textContent),
+    ['All countries', 'Australia (2)', 'Brazil (130)', 'Ghana (1)'],
+  );
+  choose('country', 'Australia');
+  await listed(() => areaRows().length === 2, 'the Australian fires');
+  assert.equal(text('areas-summary'), '2 fire areas burning · Australia · most powerful first');
+  choose('power', '100');
+  await listed(() => areaRows().length === 1, 'the strong one');
+  assert.equal(text('refine-count'), '(2 active)');
+  assert.match(location.search, /co=Australia&mw=100/);
+  $('clear').click();
+  await listed(() => areaRows().length === 100, 'every fire again');
+  // Typing waits for a pause, then searches town and region names.
+  $('q').value = 'new south';
+  $('q').dispatchEvent(new Event('input'));
+  await listed(() => areaRows().length === 1, 'the search');
+  assert.match(names()[0], /New South Wales/);
+  $('clear').click();
+  await listed(() => areaRows().length === 100, 'every fire again');
 });
 
-test('opening a fire area: how it is changing, live cameras nearby, watch it', async () => {
-  const nsw = areaRows().find((row) => row.dataset.id === 'fa_nsw');
-  const details = nsw.querySelector('details');
-  details.open = true;
-  details.dispatchEvent(new Event('toggle'));
-  const detail = nsw.querySelector('.detail');
-  assert.match(detail.textContent, /How it is changing/);
-  assert.match(detail.textContent, /New today/);
-  assert.match(detail.textContent, /Burning footprint: 6 5-km cells/);
-  assert.match(nsw.querySelector('.row-actions a').getAttribute('href'), /^\/#v=2&lat=-33\.2000&lon=150\.4000/);
-  await settle(() => detail.querySelector('.cams figure'), 'the nearby camera');
-  const camera = detail.querySelector('.cams figure');
-  assert.match(camera.textContent, /Great Western Hwy at Katoomba · 12 km/);
-  assert.match(camera.querySelector('img').getAttribute('src'), /^\/api\/cctv\/frame\/nsw-1\?t=\d+$/);
-  assert.equal(detail.querySelectorAll('.cams figure').length, 1, 'cameras far away are left out');
-
-  const watch = [...detail.querySelectorAll('.row-actions button')].find((button) => button.textContent === 'Watch');
-  watch.click();
-  const stored = JSON.parse(localStorage.getItem('gev.fire-watch.areas'));
-  assert.deepEqual(stored.map((entry) => entry.id), ['fa_nsw']);
-  assert.equal(nsw.querySelector('.star').hidden, false);
-  details.open = false;
+test('Download CSV saves every matching fire, not just the page', async () => {
+  goal('world').click();
+  await listed(() => areaRows().length === 100, 'the worldwide list');
+  const clicked = [];
+  const { click } = HTMLAnchorElement.prototype;
+  HTMLAnchorElement.prototype.click = function record() {
+    clicked.push(this.getAttribute('href'));
+  };
+  try {
+    $('download').click();
+  } finally {
+    HTMLAnchorElement.prototype.click = click;
+  }
+  assert.equal(clicked.length, 1);
+  assert.match(clicked[0], /format=csv/);
+  const csv = await (await fetch(clicked[0])).text();
+  const total = Number(text('areas-summary').match(/^[\d,]+/)[0]);
+  assert.equal(csv.trim().split('\r\n').length, total + 1);
+  assert.match(text('flash'), new RegExp(`Saving ${total} fire areas`));
 });
 
-test('View from space draws the detections on the satellite frame', async () => {
-  const kimberley = areaRows().find((row) => row.dataset.id === 'fa_kimberley');
-  const details = kimberley.querySelector('details');
-  details.open = true;
-  details.dispatchEvent(new Event('toggle'));
-  const space = [...kimberley.querySelectorAll('.row-actions button')].find((button) => button.textContent === 'View from space');
-  space.click();
-  await settle(() => kimberley.querySelector('.sat svg circle'), 'the detection dots');
-  assert.equal(kimberley.querySelectorAll('.sat svg circle.recent').length, 1);
-  assert.match(kimberley.querySelector('.loc > .sat img').getAttribute('src'), /^https:\/\/gibs\.earthdata\.nasa\.gov\//);
-  // The Kimberley is under Himawari: the 10-minute loop is offered too.
-  assert.match(kimberley.querySelector('.orbit').textContent, /Watch from orbit: Himawari, every 10 minutes/);
-  details.open = false;
+test('opening a fire shows its change with the uncertainty, its week, and the weather', async () => {
+  const detail = open(rowNamed(/Western Australia/));
+  assert.match(detail.textContent, /440 MWFire power per satellite pass, latest day and night/);
+  assert.match(detail.textContent, /110 MWThe same passes one day earlier/);
+  assert.match(detail.textContent, /\+300%Change\. The true value is likely between \+\d+% and \+\d+%/);
+  assert.match(detail.textContent, /Latest pass: NOAA-21, 2026-12-20 \d\d:\d\d UTC/);
+  assert.match(detail.textContent, /not a confirmed wildfire/);
+  // The chart: one slot per half day, described in words, with its numbers.
+  assert.equal(detail.querySelectorAll('.week-bars .slot').length, 14);
+  assert.match(detail.querySelector('.week-plot').getAttribute('aria-label'), /Afternoon passes: .*200, 800\./);
+  assert.equal(detail.querySelectorAll('.week-table td').length, 28);
+  assert.match(detail.querySelector('.week-table').textContent, /Sun 20 Dec, afternoon passes800 MW$/);
+  await settle(() => /Very high/.test(detail.textContent), 'the weather');
+  assert.match(detail.textContent, /Rising \+45%: worst hour ahead 58 of 100, against 40/);
+  assert.match(detail.textContent, /not a forecast of the fire/);
+  await settle(() => /No live public camera is in reach/.test(detail.textContent), 'the camera answer');
 });
 
-test('a watched fire with new detections raises an alert, and Mark as seen clears it', async () => {
-  // Watch the Kimberley fire from the worldwide list.
-  const kimberley = areaRows().find((row) => row.dataset.id === 'fa_kimberley');
-  const details = kimberley.querySelector('details');
-  details.open = true;
-  details.dispatchEvent(new Event('toggle'));
-  [...kimberley.querySelectorAll('.row-actions button')].find((button) => button.textContent === 'Watch').click();
-  details.open = false;
+test('live cameras: a dead one says so instead of showing a stand-in picture', async () => {
+  const nsw = rowNamed(/New South Wales/);
+  assert.match(nsw.textContent, /2 live public cameras in reach/);
+  assert.match(
+    nsw.textContent,
+    /Official: Watch and Act · Bush Fire · Out of control · 850 ha · NSW Rural Fire Service/,
+  );
+  const detail = open(nsw);
+  assert.match(detail.textContent, /BELLS LINE OF ROAD \(\d+ km from the satellite centre\).*updated 60 min ago/);
+  await settle(
+    () => detail.querySelectorAll('figure.cam').length === 2 && /not answering right now/.test(detail.textContent),
+    'the cameras',
+  );
+  const [dead, live] = [...detail.querySelectorAll('figure.cam')].sort((a, b) =>
+    a.textContent.includes('Bells') ? -1 : b.textContent.includes('Bells') ? 1 : 0,
+  );
+  assert.match(dead.textContent, /not answering right now/);
+  assert.equal(dead.querySelector('img').hidden, true);
+  assert.equal(dead.querySelector('img').getAttribute('src'), null);
+  await settle(() => live.querySelector('img').getAttribute('src'), 'the live picture');
+  assert.match(live.textContent, /Great Western Hwy at Katoomba · 13 km away · road or public camera · Live Traffic NSW/);
+});
+
+test('"View from space" draws the detections on the satellite frame', async () => {
+  const detail = rowNamed(/Western Australia/).querySelector('.detail');
+  button(detail, 'View from space').click();
+  await settle(() => detail.querySelector('.sat svg circle'), 'the detection dots');
+  assert.equal(detail.querySelectorAll('.sat svg circle').length, 80);
+  assert.equal(detail.querySelectorAll('.sat svg circle.recent').length, 40);
+  assert.match(
+    detail.querySelector('.loc > .sat img').getAttribute('src'),
+    /^https:\/\/gibs\.earthdata\.nasa\.gov\//,
+  );
+  assert.match(detail.querySelector('.orbit').textContent, /Watch from orbit: Himawari, every 10 minutes/);
+  assert.doesNotMatch(detail.textContent, /ALERTCalifornia/, 'no Californian cameras in Australia');
+});
+
+test('a link to one fire opens that fire', async () => {
+  const row = rowNamed(/Western Australia/);
+  let copied = '';
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async (value) => void (copied = value) },
+  });
+  button(row.querySelector('.detail'), 'Copy link to this fire').click();
+  await settle(() => copied, 'the link');
+  const link = new URL(copied);
+  assert.equal(link.searchParams.get('goal'), 'near');
+  assert.equal(link.searchParams.get('r'), '25');
+  assert.equal(link.hash, `#${row.dataset.id}`);
+  const answer = await (
+    await fetch(
+      `/api/fire-watch?lat=${link.searchParams.get('lat')}&lon=${link.searchParams.get('lon')}&r=25&quiet=1`,
+    )
+  ).json();
+  assert.deepEqual(answer.areas.map((entry) => entry.id), [row.dataset.id]);
+});
+
+test('newer data never pulls the list out from under an open fire', async () => {
+  const to = TODAY + DAY + 4 * HOUR;
+  mock.timers.setTime(to + 3 * HOUR);
+  delivery = {
+    ...delivery,
+    at: 2,
+    fires: detections(to, pass(NSW, passTime(TODAY + DAY, NSW.lon, 'night'), 200)),
+  };
+  await fireWatch.api.refresh();
+  const reading = rowNamed(/Western Australia/);
+  const space = reading.querySelector('.loc');
+  assert.ok(space, 'the satellite view is open');
+  const asked = requests.length;
+  fiveMinutes();
+  await settle(
+    () =>
+      /newer data is ready/.test(text('status')) &&
+      requests.slice(asked).some((url) => url.startsWith('/api/fire-alerts')),
+    'the offer',
+  );
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assertSameNode(rowNamed(/Western Australia/), reading, 'the open row');
+  assertSameNode(reading.querySelector('.loc'), space, 'its satellite view');
+  document.querySelector('#status button').click();
+  assert.doesNotMatch(text('status'), /newer data is ready/);
+  assert.ok(rowNamed(/Western Australia/) !== reading, 'updated once asked');
+  assert.equal(rowNamed(/Western Australia/).querySelector('details').open, true);
+  assert.match(rowNamed(/New South Wales/).textContent, /Seen again since you opened this page/);
+});
+
+test('following fires: found under a new name, kept when quiet, honest when gone', async () => {
+  assert.equal($('watch-alert').hidden, true, 'an old watchlist raises no false alarm');
   goal('watched').click();
-  await settle(() => areaRows().length === 2, 'the watched list');
-  assert.deepEqual(areaRows().map((row) => row.dataset.id).sort(), ['fa_kimberley', 'fa_nsw']);
-  assert.equal(document.getElementById('watch-alert').hidden, true);
+  await listed(() => areaRows().length === 2, 'the watchlist');
+  const [quiet, gone] = areaRows();
+  assert.match(quiet.textContent, /QUIET/);
+  assert.match(quiet.textContent, /California/);
+  assert.match(gone.textContent, /Old fire in Nigeria.*No heat seen here for two days/);
+  button(gone, 'Stop following').click();
+  await listed(() => areaRows().length === 1, 'the shorter watchlist');
+  assert.equal(JSON.parse(localStorage.getItem('gev.fire-watch.areas')).length, 1);
+});
 
-  // The next five-minute refresh brings 36 more detections.
-  kimberleyDetections = 190;
-  intervals[0]();
-  await settle(() => !document.getElementById('watch-alert').hidden, 'the alert');
-  assert.match(text('watch-alert'), /1 watched fire area has new detections: Western Australia, Australia \(\+36\)/);
-  assert.equal(document.title, '(1) Wildfire Watch');
-  const row = areaRows().find((entry) => entry.dataset.id === 'fa_kimberley');
-  assert.match(row.textContent, /\+36 new detections since you opened this page/);
-  document.querySelector('#watch-alert button').click();
-  assert.equal(document.getElementById('watch-alert').hidden, true);
+test('a followed fire that is seen again raises an alert, anywhere on the page', async () => {
+  goal('world').click();
+  await listed(worldwide, 'the worldwide list');
+  const nsw = rowNamed(/New South Wales/);
+  button(open(nsw), 'Watch').click();
+  assert.equal(nsw.querySelector('.star').hidden, false);
+  await settle(() => requests.at(-1).includes('watch='), 'the follow request');
+  goal('attention').click(); // the person looks at something else
+
+  const to = TODAY + DAY + 9 * HOUR;
+  mock.timers.setTime(to + 3 * HOUR);
+  delivery = {
+    ...delivery,
+    at: 3,
+    fires: detections(to, [
+      ...pass(NSW, passTime(TODAY + DAY, NSW.lon, 'night'), 200),
+      ...pass(NSW, passTime(TODAY + DAY, NSW.lon, 'day'), 900),
+    ]),
+  };
+  await fireWatch.api.refresh();
+  fiveMinutes();
+  await settle(() => !$('watch-alert').hidden, 'the alert');
+  // The Californian fire went out of the two-day window in the meantime.
+  assert.match(
+    text('watch-alert'),
+    /^2 of the fires you follow have news: Lassen fire \(no heat seen for two days\), .*New South Wales, Australia \(seen again, now “Growing”\)/,
+  );
+  assert.equal(document.title, '(2) Wildfire Watch');
+  button($('watch-alert'), 'Mark as seen').click();
+  assert.equal($('watch-alert').hidden, true);
   assert.equal(document.title, 'Wildfire Watch');
 });
 
-test('the US incident list still works: refine by state, Clear', () => {
-  goal('attention').click();
-  assert.equal(document.getElementById('areas-section').hidden, true);
-  assert.equal(document.getElementById('incidents-section').hidden, false);
+test('the US incident list: refine by state, clear', () => {
+  assert.equal($('areas-section').hidden, true);
+  assert.equal($('incidents-section').hidden, false);
   assert.deepEqual(incidentRows().map((row) => row.dataset.id), ['park', 'smith', 'evil']);
-  const state = document.getElementById('state');
+  const state = $('state');
   assert.equal(state.closest('label').hidden, false);
-  assert.equal(document.getElementById('country').closest('label').hidden, true);
-  state.value = 'OR';
-  state.dispatchEvent(new Event('change'));
+  assert.equal($('country').closest('label').hidden, true);
+  choose('state', 'OR');
   assert.match(text('summary'), /^1 of 3 fires · Oregon/);
   assert.equal(text('refine-count'), '(1 active)');
-  document.getElementById('clear').click();
+  $('clear').click();
   assert.equal(incidentRows().length, 3);
 });
 
@@ -360,82 +608,73 @@ test('incident names are shown as text, and opening one explains the score', () 
   assert.equal(evil.querySelector('img'), null);
   assert.equal(globalThis.__pwned, undefined);
   const park = incidentRows().find((row) => row.dataset.id === 'park');
-  const details = park.querySelector('details');
-  details.open = true;
-  details.dispatchEvent(new Event('toggle'));
-  const detail = park.querySelector('.detail').textContent;
-  assert.match(detail, /Why this score/);
-  assert.match(detail, /2 datacenter or dam sites within 25 km · nearest 9\.4 km · 1 downwind/);
-  const watch = [...park.querySelectorAll('.row-actions button')].find((button) => button.textContent === 'Watch');
-  watch.click();
+  const detail = open(park);
+  assert.match(detail.textContent, /Why this score/);
+  assert.match(detail.textContent, /2 datacenter or dam sites within 25 km · nearest 9\.4 km · 1 downwind/);
+  button(detail, 'Watch').click();
   assert.deepEqual(JSON.parse(localStorage.getItem('gev.fire-watch.watched')).sort(), ['park', 'smith']);
 });
 
-test('a background refresh never pulls the list out from under an open fire', async () => {
-  const before = incidentRows().length;
-  document.dispatchEvent(new Event('visibilitychange'));
-  await settle(() => /newer data is ready/.test(text('status')), 'the deferred refresh');
-  assert.equal(incidentRows().length, before);
-  document.querySelector('#status button').click();
-  assert.doesNotMatch(text('status'), /newer data is ready/);
+test('an open incident, and the keyboard, survive answers that arrive meanwhile', async () => {
+  const park = incidentRows().find((row) => row.dataset.id === 'park');
+  assert.equal(park.querySelector('details').open, true);
+  const smith = incidentRows().find((row) => row.dataset.id === 'smith');
+  smith.querySelector('summary').focus();
+  const asked = requests.length;
+  fiveMinutes();
+  await settle(
+    () => requests.slice(asked).some((url) => url.startsWith('/api/fire-alerts')),
+    'the refresh',
+  );
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assertSameNode(
+    incidentRows().find((row) => row.dataset.id === 'park'),
+    park,
+  );
+  assert.equal(document.activeElement.closest('li').dataset.id, 'smith');
 });
 
-test('near a place: fire weather with its trend, nearby fire areas and US incidents', async () => {
+test('near a place: its fire weather, its fires, and what to try when there are none', async () => {
   goal('near').click();
-  const input = document.getElementById('place-input');
-  input.value = 'Redding';
-  document.getElementById('place-form').dispatchEvent(new Event('submit', { cancelable: true }));
-  await settle(() => /Redding, Shasta County, California/.test(text('summary')), 'the geocoded place');
+  $('place-input').value = 'Redding';
+  $('place-form').dispatchEvent(new Event('submit', { cancelable: true }));
+  await listed(() => /Redding, Shasta County, California/.test(text('summary')), 'the geocoded place');
   assert.match(text('place-choices'), /Other matches:Redding Street/);
   await settle(() => /Very high/.test(text('weather')), 'the weather card');
-  assert.match(text('weather'), /Rising \(\+45%\): worst hour ahead 58 vs 40 in the last 24 h\./);
-  assert.equal(document.getElementById('areas-section').hidden, false);
-  assert.equal(document.getElementById('incidents-section').hidden, false);
-  assert.match(text('areas-summary'), /^0 fire areas within 100 km of Redding/);
-  assert.match(text('areas-empty'), /No satellite fire detection within 100 km/);
+  assert.match(text('weather'), /Rising \+45%: worst hour ahead 58 of 100, against 40/);
+  assert.match(text('weather'), /not an official fire-danger rating/);
+  assert.equal($('incidents-section').hidden, false);
+  assert.match(text('areas-empty'), /No satellite has seen fire within 100 km in the last two days\. Try 250 km/);
 
-  input.value = '-33.25, 150.45';
-  document.getElementById('place-form').dispatchEvent(new Event('submit', { cancelable: true }));
-  await settle(() => areaRows().some((row) => row.dataset.id === 'fa_nsw'), 'the coordinates search');
-  assert.match(text('areas-summary'), /^1 fire area within 100 km of -33\.250, 150\.450/);
+  $('place-input').value = '-17.96, 122.24';
+  $('place-form').dispatchEvent(new Event('submit', { cancelable: true }));
+  choose('radius', '25');
+  await listed(() => /within 25 km .*Try 50 km/.test(text('areas-empty')), 'nothing close');
+  choose('radius', '50');
+  await listed(() => areaRows().length === 1, 'the quiet fire further out');
+  assert.match(text('areas-summary'), /^1 fire area within 50 km of -17\.960, 122\.240/);
+  assert.match(areaRows()[0].textContent, /QUIET.*Last seen \d+ h ago.*39 km away/);
+  assert.equal(count('near'), '1 area');
 });
 
-test('Download CSV saves the fire areas on screen', async () => {
-  let saved = null;
-  URL.createObjectURL = (blob) => {
-    saved = blob;
-    return 'blob:test';
-  };
-  URL.revokeObjectURL = () => {};
-  goal('world').click();
-  await settle(() => areaRows().length === 3, 'the worldwide list');
-  document.getElementById('download').click();
-  const csv = await saved.text();
-  assert.match(csv, /^﻿?rank,place,country,status,change_pct/);
-  assert.equal(csv.trim().split('\r\n').length, 4);
-  assert.match(text('flash'), /Saved 3 fire areas/);
-});
-
-test('"Watch live" lists fire areas that have a public camera in reach', async () => {
+test('"Watch live" lists the fires with a live public camera in reach', async () => {
   goal('cameras').click();
-  await settle(() => areaRows().length === 1, 'the camera list');
-  assert.equal(areaRows()[0].dataset.id, 'fa_nsw');
-  assert.match(text('areas-summary'), /^1 fire area with a public camera within 60 km/);
-  assert.match(areaRows()[0].textContent, /1 public camera within 60 km: watch it live/);
+  await listed(() => areaRows().length === 1, 'the camera list');
+  assert.match(names()[0], /New South Wales/);
+  assert.match(text('areas-summary'), /^1 fire area with a live public camera in reach/);
 });
 
-test('a fire area shows the official alert and, when opened, its outlook', async () => {
-  const nsw = areaRows().find((row) => row.dataset.id === 'fa_nsw');
-  assert.match(nsw.textContent, /Official: Watch and Act · Out of control · 850 ha · NSW Rural Fire Service/);
-  const details = nsw.querySelector('details');
-  details.open = true;
-  details.dispatchEvent(new Event('toggle'));
-  const detail = nsw.querySelector('.detail');
-  assert.match(detail.textContent, /What the fire service says/);
-  assert.match(detail.querySelector('a[href^="https://www.rfs.nsw.gov.au"]').textContent, /Official incident information/);
-  await settle(() => detail.querySelector('.outlook')?.dataset.outlook, 'the outlook');
-  // New fire + rising fire weather (+45%) → likely to intensify.
-  assert.equal(detail.querySelector('.outlook').dataset.outlook, 'intensify');
-  assert.match(detail.querySelector('.outlook').textContent, /Likely to intensify.*rising \(\+45%\)/s);
-  details.open = false;
+test('when the fire list fails the page says so, keeps working, and recovers', async () => {
+  fireListDown = true;
+  goal('growing').click();
+  await settle(() => !$('areas-empty').hidden, 'the message');
+  assert.match(text('areas-empty'), /Worldwide satellite fires are unavailable/);
+  assert.equal(areaRows().length, 0, 'the previous answer is not passed off as this one');
+  goal('attention').click();
+  assert.equal(incidentRows().length, 3);
+  fireListDown = false;
+  goal('world').click();
+  await listed(worldwide, 'the list again');
+  assert.ok(areaRows().length > 0);
+  assert.equal($('areas-empty').hidden, true);
 });

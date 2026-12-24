@@ -96,6 +96,7 @@ export function parseFirmsCsv(text) {
   const iAcqTime = col.get('acq_time');
   const iSatellite = col.get('satellite');
   const iInstrument = col.get('instrument');
+  const iVersion = col.get('version');
 
   const records = [];
   for (let i = headerIndex + 1; i < lines.length; i += 1) {
@@ -131,6 +132,12 @@ export function parseFirmsCsv(text) {
       acqTime: cell(parts, iAcqTime), // NOT zero-padded — kept verbatim
       satellite: cell(parts, iSatellite),
       instrument: cell(parts, iInstrument),
+      // Real-time rows ("2.0RT", "2.0URT") cover North America only and run
+      // hours ahead of the global product; marked so nothing mistakes their
+      // clock for the world's. Absent on ordinary near-real-time rows.
+      ...(/(^|[^N])RT$/i.test(cell(parts, iVersion))
+        ? { realTime: true }
+        : null),
     });
   }
   return records;

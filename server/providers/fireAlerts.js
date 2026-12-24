@@ -47,7 +47,31 @@ export function firstPoint(geometry) {
   return null;
 }
 
-/** NSW RFS major incidents GeoJSON → incidents. */
+/** Attended by the fire service, but not a fire in the landscape. */
+const NOT_LANDSCAPE = /structure|building|car fire|vehicle|mva|transport/i;
+
+/**
+ * The feed's `pubDate`, "24/12/2026 5:59:00 AM", as an ISO time. It is in UTC;
+ * the description repeats it in Sydney time without saying so.
+ */
+export function parseRfsTime(text) {
+  const match = String(text ?? '')
+    .trim()
+    .match(
+      /^(\d{1,2})\/(\d{1,2})\/(\d{4}) (\d{1,2}):(\d{2}):(\d{2}) (AM|PM)$/i,
+    );
+  if (!match) return null;
+  const [, day, month, year, hour, minute, second, half] = match;
+  const hours = (Number(hour) % 12) + (/pm/i.test(half) ? 12 : 0);
+  const at = Date.UTC(year, month - 1, day, hours, minute, second);
+  return Number.isFinite(at) ? new Date(at).toISOString() : null;
+}
+
+/**
+ * NSW RFS major incidents GeoJSON → incidents. The feed also carries floods,
+ * fallen trees and road crashes (`FIRE: No`) and building or car fires; those
+ * say nothing about a wildfire next to them and are left out.
+ */
 export function mapRfsIncidents(body) {
   const out = [];
   for (const feature of Array.isArray(body?.features) ? body.features : []) {
@@ -55,6 +79,8 @@ export function mapRfsIncidents(body) {
     const point = firstPoint(feature?.geometry);
     if (!point) continue;
     const fields = parseRfsDescription(props.description);
+    if (/^no$/i.test(fields.FIRE ?? '')) continue;
+    if (NOT_LANDSCAPE.test(fields.TYPE ?? '')) continue;
     const size = Number.parseFloat(
       String(fields.SIZE ?? '').replace(/[^0-9.]/g, ''),
     );
@@ -71,7 +97,7 @@ export function mapRfsIncidents(body) {
       status: fields.STATUS ?? null,
       type: fields.TYPE ?? null,
       sizeHa: Number.isFinite(size) ? size : null,
-      updated: fields.UPDATED ?? props.pubDate ?? null,
+      updated: parseRfsTime(props.pubDate),
       lat: point.lat,
       lon: point.lon,
       link: 'https://www.rfs.nsw.gov.au/fire-information/fires-near-me',

@@ -17,8 +17,10 @@
  * tested in `src/wildfire/finder.test.mjs`. No build step: the files are read
  * once at startup and served as they are, in the dev and preview servers alike.
  *
- * What the page reads: `/api/fire-risk` (the ranked list), `/api/fire-weather`
- * and `/api/geocode` (the place check), and, in the reader's browser, NASA GIBS
+ * What the page reads: `/api/fire-watch` (fires worldwide), `/api/fire-risk`
+ * (the ranked US list), `/api/fire-alerts` (official incidents),
+ * `/api/fire-cameras` (cameras in reach), `/api/fire-weather` and
+ * `/api/geocode` (the place check), and, in the reader's browser, NASA GIBS
  * satellite frames and ALERTCalifornia camera frames for the location view.
  * On the hosted stack all of it sits behind the login (`deploy/Caddyfile`).
  */
@@ -68,6 +70,8 @@ const option = ([value, label]) => `<option value="${value}">${label}</option>`;
  * The document. Everything dynamic is written by the script with
  * `textContent`, so no upstream string is ever parsed as markup.
  */
+const CONTACT_SLOT = '<!-- contact -->';
+
 export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -89,6 +93,9 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
     --accent: #5fb0ff;
     --fire: #ff8a3d;
     --ok: #6fcf97;
+    /* The week chart: checked for colour-blind readers on the card colour. */
+    --day: #e8772e;
+    --night: #4a90d9;
   }
   * { box-sizing: border-box; }
   body {
@@ -150,6 +157,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   .refine-count { color: var(--fire); font-weight: 600; }
   .refine-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .625rem .875rem; padding: 0 .875rem .25rem; }
   .refine-grid label { display: flex; flex-direction: column; gap: .2rem; font-size: .8125rem; color: var(--dim); }
+  .refine-grid label[hidden] { display: none; }
   .refine .note { padding: 0 .875rem .75rem; }
   .bar { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; margin: 1.25rem 0 .5rem; }
   .summary { margin: 0; font-weight: 600; }
@@ -173,18 +181,43 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   .why { color: #c2cfda; }
   .official { display: block; color: #ffd166; font-size: .8125rem; }
   .cams-near { display: block; color: var(--ok); font-size: .8125rem; }
-  .outlook { padding: .5rem .625rem; border-radius: .375rem; background: var(--card-2); border-left: 4px solid var(--dim); margin-bottom: .5rem; }
-  .outlook[data-outlook="intensify"], .outlook[data-outlook="flare"] { border-left-color: #ff5e3a; }
-  .outlook[data-outlook="ease"], .outlook[data-outlook="slowing"] { border-left-color: var(--ok); }
-  .outlook[data-outlook="hold"] { border-left-color: #d6c84f; }
   .orbit { margin-bottom: .75rem; }
   .orbit .sat img { object-fit: contain; background: #000; }
-  .outlook-headline { font-weight: 650; color: var(--ink) !important; font-size: .9rem !important; }
   .live { display: block; color: var(--fire); font-size: .8125rem; font-weight: 600; }
   .chart { flex: 0 0 6.5rem; align-self: center; }
-  .spark { width: 100%; height: 1.5rem; display: block; }
-  .spark rect { fill: #6b4a33; }
-  .spark rect.recent { fill: var(--fire); }
+  .spark { display: flex; align-items: flex-end; gap: 2px; height: 1.75rem; }
+  .spark i { flex: 1; height: 100%; display: flex; align-items: flex-end; border-bottom: 1px solid #35506a; }
+  .spark i.none { border-bottom: 1px dotted var(--dim); }
+  .spark b { width: 100%; border-radius: 2px 2px 0 0; }
+  b.day { background: var(--day); }
+  b.night { background: var(--night); }
+  .key { font-size: .75rem; color: var(--dim); margin-left: .625rem; white-space: nowrap; }
+  .key::before { content: ""; display: inline-block; width: .6rem; height: .6rem; margin-right: .3rem; border-radius: 2px; background: var(--day); }
+  .key.night::before { background: var(--night); }
+  .week { margin: .75rem 0 .5rem; }
+  .week figcaption { margin-bottom: .5rem; font-size: .8125rem; }
+  .week-plot { position: relative; height: 7rem; padding-left: 4.25rem; }
+  .week-top, .week-zero { position: absolute; left: 0; width: 3.875rem; text-align: right; font-size: .6875rem; line-height: 1; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .week-top { top: -.3rem; }
+  .week-zero { bottom: -.25rem; }
+  .week-bars { display: flex; gap: 2px; height: 100%; border-top: 1px solid var(--line); border-bottom: 1px solid #35506a; }
+  .slot { flex: 1; display: flex; align-items: flex-end; justify-content: center; }
+  .slot:hover { background: rgba(154, 171, 186, .12); }
+  .slot b { width: 100%; max-width: 24px; border-radius: 4px 4px 0 0; }
+  .slot.none { background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(154, 171, 186, .16) 5px 7px); }
+  .week-days { display: flex; gap: 2px; padding-left: 4.25rem; font-size: .6875rem; color: var(--dim); }
+  .week-days span { flex: 1; min-width: 0; text-align: center; white-space: nowrap; }
+  .week-readout { margin-top: .375rem !important; min-height: 1.2rem; }
+  .week-table { font-size: .8125rem; color: var(--dim); }
+  .week-table summary { display: inline-block; padding: .125rem 0; border: 0 !important; cursor: pointer; color: var(--accent); }
+  .week-table table { border-collapse: collapse; margin-top: .25rem; }
+  .week-table th, .week-table td { text-align: left; padding: .15rem 1rem .15rem 0; font-weight: 400; font-variant-numeric: tabular-nums; }
+  .week-table th { color: var(--ink); }
+  .gone { display: flex; align-items: center; gap: .625rem; padding: .625rem .75rem; }
+  .list[aria-busy="true"] { opacity: .5; }
+  .more { display: block; margin: .75rem auto 0; }
+  .check { flex-direction: row !important; align-items: center; gap: .5rem !important; align-self: end; padding-bottom: .5rem; }
+  .cam-off { margin: 0; padding: 2rem .75rem; text-align: center; }
   .sat svg circle.hot { fill: rgba(255, 138, 61, .35); stroke: rgba(255, 209, 102, .5); stroke-width: 1; vector-effect: non-scaling-stroke; }
   .sat svg circle.hot.recent { fill: rgba(255, 70, 40, .8); stroke: #ffd166; }
   .wx-trend { font-weight: 600; }
@@ -254,6 +287,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
     <nav class="top-links" aria-label="Wildfire Watch">
       <a href="#help">How to use</a>
       <a id="globe-home" href="/">3D map</a>
+      <!-- contact -->
     </nav>
   </header>
   <p class="status" id="status" role="status" aria-live="polite">Loading the live fire list&hellip;</p>
@@ -261,9 +295,9 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   <section aria-labelledby="goals-title">
     <h2 id="goals-title">What are you looking for?</h2>
     <div class="goal-grid" role="group" aria-labelledby="goals-title">
-      <button type="button" class="goal" data-goal="world" aria-pressed="true"><span class="goal-title">Live fires worldwide</span><span class="goal-hint">Every fire satellites saw in 48 h, most active first</span><span class="goal-count" data-count="world"></span></button>
-      <button type="button" class="goal" data-goal="growing" aria-pressed="false"><span class="goal-title">Growing now</span><span class="goal-hint">New today, or burning harder than yesterday</span><span class="goal-count" data-count="growing"></span></button>
-      <button type="button" class="goal" data-goal="cameras" aria-pressed="false"><span class="goal-title">Watch live</span><span class="goal-hint">Burning areas with a public camera within 60 km</span><span class="goal-count" data-count="cameras"></span></button>
+      <button type="button" class="goal" data-goal="world" aria-pressed="true"><span class="goal-title">Live fires worldwide</span><span class="goal-hint">Everything satellites see burning now, most powerful first</span><span class="goal-count" data-count="world"></span></button>
+      <button type="button" class="goal" data-goal="growing" aria-pressed="false"><span class="goal-title">Growing now</span><span class="goal-hint">New, burning again, or clearly stronger than yesterday</span><span class="goal-count" data-count="growing"></span></button>
+      <button type="button" class="goal" data-goal="cameras" aria-pressed="false"><span class="goal-title">Watch live</span><span class="goal-hint">Fires with a live public camera in reach</span><span class="goal-count" data-count="cameras"></span></button>
       <button type="button" class="goal" data-goal="near" aria-pressed="false"><span class="goal-title">Near a place</span><span class="goal-hint">A town, an address or coordinates, with its fire weather</span><span class="goal-count" data-count="near"></span></button>
       <button type="button" class="goal" data-goal="attention" aria-pressed="false"><span class="goal-title">US incidents by risk</span><span class="goal-hint">Official US fires, ranked by how much attention they need</span><span class="goal-count" data-count="attention"></span></button>
       <button type="button" class="goal" data-goal="assets" aria-pressed="false"><span class="goal-title">Near infrastructure</span><span class="goal-hint">US fires with a datacenter or dam within 25 km, or downwind</span><span class="goal-count" data-count="assets"></span></button>
@@ -295,15 +329,16 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
     <div class="refine-grid">
       <label>Search a place, name or ID<input id="q" type="search" autocomplete="off" maxlength="80" placeholder="e.g. Queensland, Park Fire" /></label>
       <label data-for="areas">Country<select id="country"><option value="">All countries</option></select></label>
-      <label data-for="areas">Intensity<select id="frp"></select></label>
+      <label data-for="areas">Fire power per satellite pass<select id="power"></select></label>
       <label data-for="areas">How it is changing<select id="status-filter"></select></label>
+      <label data-for="areas" class="check"><input type="checkbox" id="permanent" />Also show volcanoes, gas flares and industry</label>
       <label data-for="incidents">US state<select id="state"><option value="">All states</option></select></label>
       <label data-for="incidents">Risk band<select id="band">${BAND_OPTIONS.map(option).join('')}</select></label>
       <label data-for="incidents">Size<select id="acres"></select></label>
       <label data-for="incidents">Containment<select id="cont"></select></label>
       <label>Order<select id="sort"></select></label>
     </div>
-    <p class="note" data-for="areas">Intensity is fire radiative power: the heat the satellites measured, in megawatts, added up over the last 24 hours. A large grass fire might reach a few hundred; a major forest fire, thousands.</p>
+    <p class="note" data-for="areas">Fire power is the heat a satellite measures as it passes over, in megawatts (MW). Most areas are small burns under 5 MW; a serious wildfire is usually over 100 MW, and the strongest on Earth reach a few thousand.</p>
     <p class="note" data-for="incidents">How missing data is treated: a size filter hides fires with no reported size. The containment filter keeps fires that have no containment report, which is about half of them.</p>
   </details>
 
@@ -319,10 +354,12 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
   </div>
   <div id="lists">
     <section id="areas-section" aria-labelledby="areas-title">
-      <h2 id="areas-title" class="list-title">Fire areas seen by satellite <span class="list-sub">worldwide, last 48 hours</span></h2>
+      <h2 id="areas-title" class="list-title">Fire areas seen by satellite</h2>
+      <p class="note">Chart: fire power per satellite pass over the past week <span class="key day">Afternoon</span><span class="key night">Night</span></p>
       <p id="areas-summary" class="summary" aria-live="polite"></p>
       <p id="areas-empty" class="empty" hidden></p>
       <ul id="areas" class="list" aria-label="Fire areas"></ul>
+      <button type="button" id="more-areas" class="more" hidden>Show more</button>
     </section>
     <section id="incidents-section" aria-labelledby="incidents-title">
       <h2 id="incidents-title" class="list-title">US incidents <span class="list-sub">official perimeters, ranked by risk</span></h2>
@@ -336,35 +373,37 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
     <h2 id="help-title">How to use Wildfire Watch</h2>
     <ol>
       <li><strong>Pick what you are looking for</strong> at the top. Each choice sets a sensible filter and order, and the line above the list says exactly what you are seeing.</li>
-      <li><strong>Narrow it down</strong> with <em>Refine the list</em> if you need to: a state, a risk band, a minimum size, or a name.</li>
-      <li><strong>Open a fire</strong> to see why it scored as it did. From there you can watch it, look at the latest satellite frame and nearby cameras, or open it on the 3D map with its perimeter and the wind.</li>
+      <li><strong>Narrow it down</strong> with <em>Refine the list</em> if you need to: a country, a minimum fire power, how it is changing, or a name.</li>
+      <li><strong>Open a fire</strong> to see its past week, the weather there, what the fire service says and any live camera. Press <em>Watch</em> to follow it.</li>
     </ol>
-    <p>The list refreshes every five minutes. <em>Copy link to this view</em> gives a colleague exactly what you see; <em>Download CSV</em> saves the list for a report or for analysis.</p>
+    <p>The page refreshes every five minutes. New satellite data arrives several times a day, about three hours after each pass, so between passes nothing changes.</p>
 
-    <details><summary>Live fires worldwide: what the satellites show</summary><div>
-      <p>NASA's satellites (VIIRS on NOAA-20 and NOAA-21, and MODIS) detect heat from fires about twice a day for every place on Earth. Wildfire Watch groups detections that touch into <strong>fire areas</strong> of up to about 50 km, names the state and country, and refreshes as new passes arrive (each pass reaches us about three hours after the satellite flew over).</p>
-      <p>Each area shows how it is changing: the fire power measured in the last 24 hours against the 24 hours before.</p>
+    <details><summary>How a fire is measured, and what growing means</summary><div>
+      <p>NASA's satellites (VIIRS on NOAA-20 and NOAA-21, and MODIS) detect heat from fires. Each passes over every place about twice a day: once early in the afternoon and once at night. Detections that touch are grouped into <strong>fire areas</strong> of up to about 100 km.</p>
+      <p>Fires burn much harder in the afternoon than at night, so comparing now with a few hours ago would mislead. Wildfire Watch takes the <strong>fire power per satellite pass</strong> over the latest afternoon and night, and compares it with the same passes, by the same satellites, one day earlier.</p>
       <table>
         <tr><th>Status</th><th>Means</th></tr>
-        <tr><td>New today</td><td>First detected in the last 24 hours</td></tr>
-        <tr><td>Growing +N%</td><td>Burning at least 25% harder than the day before</td></tr>
-        <tr><td>Steady</td><td>Within 25% of the day before</td></tr>
-        <tr><td>Easing −N%</td><td>At least 25% weaker than the day before</td></tr>
-        <tr><td>Quiet</td><td>Nothing detected for 18 hours: out, or hidden by cloud or smoke</td></tr>
+        <tr><td>New</td><td>First heat seen here in the past week</td></tr>
+        <tr><td>Burning again</td><td>Seen earlier this week, nothing the day before, burning now</td></tr>
+        <tr><td>Growing</td><td>Stronger than a day earlier, by more than chance would explain</td></tr>
+        <tr><td>No clear change</td><td>Any difference is within what satellites can miss or miscount</td></tr>
+        <tr><td>Easing</td><td>Weaker than a day earlier, by more than chance would explain</td></tr>
+        <tr><td>Quiet</td><td>Nothing seen in the latest afternoon and night: out, or hidden by cloud or smoke</td></tr>
       </table>
-      <p>The small chart on each area is its fire power over the last 48 hours in 3-hour steps, newest on the right. Gaps are normal: they are the hours between satellite passes.</p>
-      <p>Be careful: satellite heat is not proof of a wildfire. Crop and land-clearing burns, gas flares and industry also show, especially in Africa and South Asia. Use <em>View from space</em> and the cameras to judge.</p>
+      <p>A percentage appears only when there are enough readings on both days, always with the range it could really be. A small fire seen as two or three dots cannot support one.</p>
+      <p><strong>How far to trust it.</strong> We checked the method on a week of worldwide data. When two satellites judged the same fire separately, they agreed on the direction about 7 times in 10, where guessing gives 5. So treat a status as good evidence, not proof, and look at the week chart. The status describes the last day. It does <em>not</em> predict the next: fires marked growing were no more likely to burn harder the day after.</p>
+      <p>Satellite heat is not proof of a wildfire. Crop and land-clearing burns also show, especially in Africa and South Asia. Volcanoes, gas flares, mines and factories burn in one spot for days and are set aside; tick the box under <em>Refine the list</em> to see them. A few are missed.</p>
     </div></details>
 
-    <details><summary>Outlook, official alerts and cameras</summary><div>
-      <p><strong>Outlook</strong> (when you open a fire area) combines two signals: how the fire changed over the last day, and whether the fire weather where it burns (heat, dryness, wind, recent rain) gets worse or better over the next day, as a percentage. Growing with rising fire weather reads <em>Likely to intensify</em>; quiet with rising fire weather reads <em>Quiet, but could reignite</em>. It is a rule of thumb, not a spread forecast.</p>
-      <p><strong>Official</strong> lines show what the responsible fire service publishes for an incident within 25 km of the satellite fire: its warning level, status and size, with a link. Today this covers the US (national perimeters) and New South Wales (Rural Fire Service); more agencies are added as feeds are verified.</p>
-      <p><strong>Watch live</strong> lists burning areas with a public camera within 60 km. Cameras come from wildfire networks (ALERTCalifornia) and road and public webcams in North America, Europe, Asia and Australia.</p>
+    <details><summary>Fire weather, official alerts and cameras</summary><div>
+      <p><strong>Fire weather</strong> says how easily a fire could start and spread at a place in the next 24 hours, from humidity, temperature, wind and recent rain, and whether that is rising or falling against the last 24 hours, as a percentage. It is weather, not a forecast of any fire. We tested whether it predicts how a fire changes the next day and it did not do so reliably, so the page does not claim to.</p>
+      <p><strong>Official</strong> lines show what the responsible fire service publishes for a fire within 25 km: its warning level, type, status and size, with a link. Today this covers New South Wales (Rural Fire Service); US fires have their own list. Elsewhere, look for your local authority.</p>
+      <p><strong>Watch live</strong> lists fires with a public camera in reach: 60 km for mountain lookouts (ALERTCalifornia), 25 km for road and public webcams. Cameras that point at the fire come first when their direction is known. A camera that is switched off says so. Most of the world has no public camera near its fires.</p>
     </div></details>
 
-    <details><summary>Watching a fire develop</summary><div>
-      <p>Press <strong>Watch</strong> on a fire area to follow it. While the page is open it refreshes every five minutes; each area then shows how many new detections arrived since you opened the page, and a banner at the top tells you when a fire you follow has new detections. The browser tab shows the count too.</p>
-      <p><strong>View from space</strong> shows the latest satellite image with every detection as a dot (bright for the last 24 hours), with a date stepper to go back day by day. <strong>Live cameras</strong> show the nearest public cameras, refreshed every 30 seconds. Cameras exist only in some regions (California, New South Wales, parts of North America and Europe), and satellites see a place only a few times a day, so true minute-by-minute video of a fire exists only where a camera happens to look at it.</p>
+    <details><summary>Following a fire</summary><div>
+      <p>Press <strong>Watch</strong> on a fire area to follow it. While the page is open it checks every five minutes, and a banner at the top tells you when a fire you follow is seen again, changes status or goes quiet. The browser tab shows the count too. It does not send emails or phone alerts.</p>
+      <p><strong>View from space</strong> plays the last three hours from a weather satellite where one covers the area (the Americas, Asia and Australia, one picture every 10 minutes), then shows the latest detailed satellite image with every detection as a dot. You can step back day by day.</p>
     </div></details>
 
     <details><summary>What the score means (US incidents)</summary><div>
@@ -399,15 +438,18 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
       <ul>
         <li>It does not forecast where a fire will spread.</li>
         <li>It is not a life-safety tool. It does not replace an evacuation order or an official warning; follow your local authorities.</li>
-        <li>Live fires worldwide are satellite heat detections, not confirmed wildfires, and arrive a few hours after each pass. The US incident list and its risk score cover the US only. Fire weather works anywhere.</li>
+        <li>It is not minute-by-minute. Satellite heat arrives about three hours after each pass, and a fast fire can change completely in that time.</li>
+        <li>It cannot see small fires, fires under thick cloud, or a fire that burned out between two passes. An empty list near you does not mean there is no fire.</li>
+        <li>Fire power is not burned area, and it cannot tell a wildfire from a planned burn. The US incident list and its risk score cover the US only. Fire weather works anywhere.</li>
+        <li>It does not measure climate change. The record behind each fire is one week long.</li>
         <li>Infrastructure means datacenters and dams, not homes or people. A fire heading for a town with neither will score lower than it should.</li>
         <li>The wind comes from a coarse global model and cannot see valleys or slopes.</li>
       </ul>
     </div></details>
 
     <details><summary>Sharing, exporting and your watchlist</summary><div>
-      <p><strong>Copy link to this view</strong> copies a link that opens the same choice, place and filters for anyone with a login. <strong>Download CSV</strong> saves the fires on screen, in screen order, with the index version and time on every row.</p>
-      <p>Your <strong>watchlist</strong> is kept in this browser and is shared with the Fire Watch panel on the 3D map. It does not follow your login to another computer, and nobody else can see it.</p>
+      <p><strong>Copy link to this view</strong> copies a link that opens the same choice, place and filters for anyone with a login. <em>Copy link to this fire</em>, inside a fire, does the same for one fire. <strong>Download CSV</strong> saves every fire that matches, not only those on screen, with the data time and method version on every row.</p>
+      <p>Your <strong>watchlist</strong> is kept in this browser. It does not follow your login to another computer, and nobody else can see it.</p>
     </div></details>
 
     <details><summary>Where the data comes from</summary><div>
@@ -415,6 +457,7 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
         <li>Live fires worldwide: NASA FIRMS active fire data (VIIRS and MODIS), public domain. We acknowledge the use of data from NASA's Fire Information for Resource Management System (FIRMS).</li>
         <li>Place names for fire areas: Natural Earth, public domain.</li>
         <li>Cameras: ALERTCalifornia (UC San Diego), Live Traffic NSW (Transport for NSW), Caltrans and the other public operators named on each camera.</li>
+        <li>Official incidents in New South Wales: NSW Rural Fire Service.</li>
         <li>US fires and perimeters: National Interagency Fire Center (WFIGS), public domain.</li>
         <li>Wind for the score: NOAA GFS, public domain.</li>
         <li>Infrastructure: OpenStreetMap contributors (ODbL 1.0).</li>
@@ -422,6 +465,10 @@ export const WILDFIRE_PAGE_HTML = `<!DOCTYPE html>
         <li>Place search: OpenStreetMap Nominatim.</li>
         <li>Location view: NASA GIBS satellite frames and ALERTCalifornia cameras (UC San Diego), loaded directly by your browser.</li>
       </ul>
+    </div></details>
+
+    <details><summary>Your login and what is recorded</summary><div>
+      <p>Your login is yours alone; please do not share it. To keep the service secure, the server records each request with your user name, your network address and the time, and deletes those records after 30 days. Places you search for are sent to OpenStreetMap's search and Open-Meteo's forecast service without your name. When you open a camera or a satellite view, your browser loads the picture directly from its publisher. There is no advertising or tracking.</p>
     </div></details>
   </section>
 
@@ -451,10 +498,28 @@ const SCRIPT_HEADERS = Object.freeze({
   'X-Content-Type-Options': 'nosniff',
 });
 
+/**
+ * The "Report a problem" link, from `WILDFIRE_CONTACT`: an email address or an
+ * https address. Anything else is left out rather than half trusted.
+ */
+export function contactLink(value) {
+  const text = String(value ?? '').trim();
+  const href = /^[^\s@<>"'&?]+@[^\s@<>"'&?]+\.[a-z]{2,}$/i.test(text)
+    ? `mailto:${text}?subject=Wildfire%20Watch`
+    : /^https:\/\/[^\s<>"']+$/i.test(text)
+      ? text.replaceAll('&', '&amp;')
+      : '';
+  return href ? `<a href="${href}">Report a problem</a>` : '';
+}
+
 /** The page and its two scripts, on the dev and preview servers alike. */
 export function wildfirePage({
   readScript = (url) => readFileSync(url, 'utf8'),
+  contact = process.env.WILDFIRE_CONTACT,
 } = {}) {
+  const html = WILDFIRE_PAGE_HTML.replace(CONTACT_SLOT, () =>
+    contactLink(contact),
+  );
   const scripts = Object.fromEntries(
     Object.entries(SCRIPTS).map(([path, url]) => [path, readScript(url)]),
   );
@@ -474,7 +539,7 @@ export function wildfirePage({
     const head = req.method === 'HEAD';
     if (path === '/' || path === '') {
       res.writeHead(200, PAGE_HEADERS);
-      res.end(head ? undefined : WILDFIRE_PAGE_HTML);
+      res.end(head ? undefined : html);
       return;
     }
     if (Object.hasOwn(scripts, path)) {

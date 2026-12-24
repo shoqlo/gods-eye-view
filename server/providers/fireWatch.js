@@ -1,53 +1,71 @@
 /**
  * `/api/fire-watch`: live fire areas worldwide, with how each is changing.
  *
- *   GET /api/fire-watch                 the most active areas (default 300)
+ *   GET /api/fire-watch                 the most powerful fires (default 300)
  *       ?limit=1..1000                  how many
- *       &lat=..&lon=..&r=km             only areas within r km of a point,
- *                                       nearest first is the caller's choice
+ *       &sort=activity|change|newest|distance
+ *       &lat=..&lon=..&r=km             only areas within r km of a point
  *       &status=new,growing,...         only these statuses
  *       &country=Australia              only this country (as labelled)
- *       &minFrp=100                     only areas with at least this FRP in 24 h
+ *       &minPower=25                    at least this many MW per pass
  *       &q=text                         place label contains text
- *   GET /api/fire-watch/area?id=fa_..   one area with its detections
+ *       &quiet=1                        also areas not seen in the last day
+ *       &permanent=1                    also volcanoes, gas flares, industry
+ *       &cameras=1                      only with a live public camera in reach
+ *       &watch=id~lat~lon,...           only the areas a person follows, quiet
+ *                                       and permanent ones included
+ *   GET /api/fire-watch?format=csv      the same query as a CSV file, complete
+ *   GET /api/fire-watch/area?id=..      one area with its detections
  *
- * Built from the FIRMS proxy's 48 h of detections (readFirmsDetections), so it
- * needs no key and makes no upstream request of its own. Areas are rebuilt
- * only when the FIRMS entry changes (about every 30 min); every request in
- * between is a slice of the same result, served before the rate limiter.
+ * Built from the FIRMS proxy's detections and a week of history
+ * (`fireHistory.js`). Areas are rebuilt only when new detections arrive, about
+ * every 30 minutes, in the background: a request is always a slice of the last
+ * finished build and never waits for NASA, except the very first one.
  */
 
+import path from 'node:path';
+import { promises as fsp } from 'node:fs';
 import { makeRateLimiter, clientKey } from './common/rate-limit.js';
 import { readFirmsDetections } from './firms.js';
+import { createFireHistory } from './fireHistory.js';
 import { placeAt } from './firePlaces.js';
 import {
   AREA_VERSION,
+  assignAreaIds,
   buildFireAreas,
+  dataTime,
   statusCounts,
 } from '../../src/wildfire/areas.js';
+import {
+  AREA_SORT_IDS,
+  AREA_STATUSES,
+  WATCH_MATCH_KM,
+  areasToCsv,
+  countryOptions,
+  distanceKm,
+  matchesAreaQuery,
+  parseWatchParameter,
+  sortAreaRows,
+} from '../../src/wildfire/finder.js';
+import { fireCameras } from './fireCameras.js';
 
 const DEFAULT_LIMIT = 300;
 const MAX_LIMIT = 1000;
-const STATUSES = ['new', 'growing', 'steady', 'easing', 'quiet'];
+/** How often to look for newer detections, whether or not anyone is asking. */
+const KEEP_WARM_MS = 5 * 60_000;
+/** Labelling this many places takes a few tens of milliseconds. */
+const LABEL_BATCH = 400;
 
 const LIMITATIONS = Object.freeze([
-  'Satellite heat detections, not confirmed wildfires: crop burning, gas flares and industry also show.',
-  'Each place is seen about twice a day per satellite; cloud and smoke can hide a fire, so "quiet" may mean hidden.',
-  'Change compares fire radiative power in the last 24 h with the 24 h before: a measure of intensity, not burned area.',
-  'Not a spread forecast and not a life-safety product. Follow official warnings.',
+  'Satellite heat detections, not confirmed wildfires: crop burning shows too. Volcanoes, gas flares and industry are set apart when they burn in one spot for days, but some are missed.',
+  'Each place is seen about twice a day by each satellite, and data arrive about three hours later. Cloud and smoke can hide a fire, so "quiet" may mean hidden.',
+  'Change compares fire radiative power per satellite pass with the same passes one day earlier: a measure of intensity, not burned area.',
+  'Status describes the last day. It does not predict the next one. Not a life-safety product: follow official warnings.',
 ]);
+const ATTRIBUTION =
+  'NASA FIRMS (LANCE), VIIRS and MODIS active fire detections. Place names: Natural Earth.';
 
-function distanceKm(a, b) {
-  const radians = Math.PI / 180;
-  const dLat = (b.lat - a.lat) * radians;
-  const dLon = (b.lon - a.lon) * radians;
-  const s =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(a.lat * radians) *
-      Math.cos(b.lat * radians) *
-      Math.sin(dLon / 2) ** 2;
-  return 6371 * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
-}
+const breathe = () => new Promise((resolve) => setImmediate(resolve));
 
 /** Parse and clamp the query; anything malformed falls back to a default. */
 export function parseFireWatchQuery(search) {
@@ -69,8 +87,9 @@ export function parseFireWatchQuery(search) {
   const statuses = String(params.get('status') ?? '')
     .split(',')
     .map((value) => value.trim())
-    .filter((value) => STATUSES.includes(value));
-  const minFrp = number('minFrp');
+    .filter((value) => AREA_STATUSES.includes(value));
+  const minPower = number('minPower');
+  const sort = params.get('sort');
   return {
     limit: Math.min(MAX_LIMIT, Math.max(1, Math.round(limit ?? DEFAULT_LIMIT))),
     near,
@@ -78,166 +97,358 @@ export function parseFireWatchQuery(search) {
     country: String(params.get('country') ?? '')
       .trim()
       .slice(0, 120),
-    minFrp: minFrp !== null && minFrp > 0 ? minFrp : 0,
+    minPower: minPower !== null && minPower > 0 ? minPower : 0,
     query: String(params.get('q') ?? '')
       .trim()
-      .toLowerCase()
       .slice(0, 80),
+    sort: AREA_SORT_IDS.includes(sort) ? sort : near ? 'distance' : 'activity',
+    quiet: params.get('quiet') === '1',
+    permanent: params.get('permanent') === '1',
+    cameras: params.get('cameras') === '1',
+    watch: params.has('watch')
+      ? parseWatchParameter(params.get('watch'))
+      : null,
+    csv: params.get('format') === 'csv',
   };
 }
 
-/** Strip the drawing points, label the place, add distance when asked. */
-function listEntry(area, near) {
-  const { points: _points, ...rest } = area;
-  return near
-    ? {
-        ...rest,
-        distanceKm: Math.round(distanceKm(near, area.centroid) * 10) / 10,
+/**
+ * The areas a query asks for, in the order it asks for.
+ * @param {Array<object>} areas
+ * @param {object} query From `parseFireWatchQuery`.
+ * @param {(area: object) => ?number} [cameraCount]
+ * @returns {Array<{area: object, distanceKm: ?number}>}
+ */
+export function selectAreas(areas, query, cameraCount = () => null) {
+  const rows = [];
+  for (const area of areas) {
+    if (area.kind === 'permanent' && !query.permanent) continue;
+    if (query.statuses.length) {
+      if (!query.statuses.includes(area.status)) continue;
+    } else if (area.status === 'quiet' && !query.quiet) continue;
+    if (query.minPower && !(area.powerMw >= query.minPower)) continue;
+    if (query.country && area.place.country !== query.country) continue;
+    if (!matchesAreaQuery(area, query.query)) continue;
+    const km = query.near ? distanceKm(query.near, area.centroid) : null;
+    if (query.near && km > query.near.radiusKm) continue;
+    if (query.cameras && !(cameraCount(area) > 0)) continue;
+    rows.push({ area, distanceKm: km });
+  }
+  return sortAreaRows(rows, query.sort, Boolean(query.near));
+}
+
+/**
+ * The areas behind a watchlist: each entry by its identifier, or else the
+ * nearest area still burning where it was.
+ * @returns {{areas: Array<object>, found: Array<{id: string, areaId: ?string}>}}
+ */
+export function followAreas(areas, byId, watch) {
+  const hits = new Map();
+  const found = watch.map((entry) => {
+    let hit = byId.get(entry.id) ?? null;
+    if (!hit) {
+      let best = WATCH_MATCH_KM;
+      for (const area of areas) {
+        // A cheap latitude test first: there are thousands of areas.
+        if (Math.abs(area.centroid.lat - entry.lat) > 0.2) continue;
+        const km = distanceKm(entry, area.centroid);
+        if (km <= best) {
+          best = km;
+          hit = area;
+        }
       }
-    : rest;
+    }
+    if (hit) hits.set(hit.id, hit);
+    return { id: entry.id, areaId: hit?.id ?? null };
+  });
+  return { areas: [...hits.values()], found };
+}
+
+/** The identifiers of past areas, so a fire keeps its name across restarts. */
+async function readIds(file) {
+  try {
+    const saved = JSON.parse(await fsp.readFile(file, 'utf8'));
+    return new Map(
+      (Array.isArray(saved) ? saved : []).filter(
+        (entry) =>
+          Array.isArray(entry) &&
+          Number.isFinite(entry[0]) &&
+          typeof entry[1]?.[0] === 'string' &&
+          Number.isFinite(entry[1]?.[1]),
+      ),
+    );
+  } catch {
+    return new Map();
+  }
 }
 
 export function fireWatchProxy({
   readDetections = readFirmsDetections,
+  history = createFireHistory(),
+  cacheDir = path.join(process.cwd(), '.gev-cache'),
   now = () => Date.now(),
   lookupPlace = placeAt,
+  cameras = fireCameras,
+  keepWarmMs = KEEP_WARM_MS,
 } = {}) {
-  let built = null; // { at, areas, generatedAt, source }
+  let built = null;
   let building = null;
+  let ids = null;
+  const idFile = cacheDir ? path.join(cacheDir, 'fire-area-ids.json') : null;
   const places = new Map();
   const allow = makeRateLimiter({ windowMs: 60_000, max: 60, globalMax: 600 });
 
-  function label(area) {
-    let place = places.get(area.id);
-    if (!place) {
-      place = lookupPlace(area.centroid.lat, area.centroid.lon);
-      places.set(area.id, place);
-      if (places.size > 20_000) places.delete(places.keys().next().value);
+  let cameraCounts = { version: null, build: null, byId: new Map(), areas: 0 };
+
+  /** Cameras in reach of each area, counted again when either list changes. */
+  function countCameras() {
+    const version = cameras.version;
+    if (version === null) return;
+    if (cameraCounts.version === version && cameraCounts.build === built)
+      return;
+    const byId = new Map();
+    let areas = 0;
+    for (const area of built.areas) {
+      const count = cameras.count(area.centroid);
+      byId.set(area.id, count);
+      if (count > 0 && area.kind === 'fire' && area.status !== 'quiet')
+        areas += 1;
     }
-    area.place = place;
-    return area;
+    cameraCounts = { version, build: built, byId, areas };
+  }
+  const cameraCount = (area) => cameraCounts.byId.get(area.id) ?? null;
+
+  /** Everything about an area but its drawing points and internal keys. */
+  function listEntry({ area, distanceKm: km }) {
+    const { points: _points, cellKeys: _cellKeys, ...rest } = area;
+    return {
+      ...rest,
+      cameras: cameraCount(area),
+      ...(km === null ? null : { distanceKm: Math.round(km * 10) / 10 }),
+    };
   }
 
-  /** The current areas, rebuilt only when the detections change. */
-  async function current() {
-    const entry = await readDetections();
-    if (!entry) return built;
-    if (built && built.at === entry.at) {
-      built.source.stale = entry.stale;
-      return built;
+  /** Fires barely move, so a place is looked up once per 0.05° (5 km). */
+  function placeOf(area) {
+    const key = `${Math.round(area.centroid.lat * 20)}:${Math.round(area.centroid.lon * 20)}`;
+    let place = places.get(key);
+    if (!place) {
+      place = lookupPlace(area.centroid.lat, area.centroid.lon);
+      places.set(key, place);
+      if (places.size > 60_000) places.delete(places.keys().next().value);
     }
-    building ??= Promise.resolve()
-      .then(() => {
-        const at = now();
-        const areas = buildFireAreas(entry.fires, { now: at });
-        built = {
-          at: entry.at,
-          generatedAt: at,
-          areas,
-          counts: statusCounts(areas),
-          source: {
-            mode: entry.mode ?? 'keyed',
-            fetchedAt: entry.at,
-            stale: entry.stale,
-            satellites: entry.sources,
-          },
-        };
+    return place;
+  }
+
+  async function build(entry) {
+    const log = await history.merge(entry.fires);
+    const at = now();
+    const areas = buildFireAreas(log, { now: at });
+    const asOf = dataTime(log, at) ?? at;
+    const span = log.span();
+    await breathe();
+    ids ??= idFile ? await readIds(idFile) : new Map();
+    assignAreaIds(areas, ids, asOf);
+    for (let i = 0; i < areas.length; i += 1) {
+      const area = areas[i];
+      area.place = placeOf(area);
+      // Nothing out at sea is a wildfire: it is a platform, a ship or a
+      // volcano on an island too small for the map.
+      if (!area.place.country) area.kind = 'permanent';
+      if (i % LABEL_BATCH === LABEL_BATCH - 1) await breathe();
+    }
+    const fires = areas.filter((area) => area.kind === 'fire');
+    const byStatus = statusCounts(fires);
+    built = {
+      at: entry.at,
+      seeded: history.complete(),
+      generatedAt: at,
+      asOf,
+      areas,
+      byId: new Map(areas.map((area) => [area.id, area])),
+      counts: {
+        burning: fires.length - byStatus.quiet,
+        quiet: byStatus.quiet,
+        permanent: areas.length - fires.length,
+        byStatus,
+      },
+      countries: countryOptions(
+        fires.filter((area) => area.status !== 'quiet'),
+      ),
+      source: {
+        mode: entry.mode ?? 'keyed',
+        fetchedAt: entry.at,
+        stale: entry.stale,
+        satellites: entry.sources,
+        historyFrom: span?.first ?? null,
+      },
+    };
+    if (idFile)
+      await fsp
+        .mkdir(cacheDir, { recursive: true })
+        .then(() => fsp.writeFile(`${idFile}.part`, JSON.stringify([...ids])))
+        .then(() => fsp.rename(`${idFile}.part`, idFile))
+        .catch((error) =>
+          console.warn('[fire-watch] ids not saved:', error?.message),
+        );
+    return built;
+  }
+
+  /** Bring the build up to date; one at a time. Never throws. */
+  function refresh() {
+    building ??= (async () => {
+      try {
+        // The week of history first: without it every fire looks new.
+        if (!built) await history.fill();
+        const entry = await readDetections({ wait: true });
+        if (!entry) return built;
+        if (
+          built &&
+          built.at === entry.at &&
+          built.seeded === history.complete()
+        ) {
+          built.source.stale = entry.stale;
+          return built;
+        }
+        return await build(entry);
+      } catch (error) {
+        console.warn('[fire-watch] build failed:', error?.message || error);
         return built;
-      })
-      .finally(() => {
-        building = null;
-      });
+      }
+    })().finally(() => {
+      building = null;
+      // A history that could not be read at the start is tried again later.
+      if (built && !history.complete())
+        history.fill().then(
+          (added) => added && refresh(),
+          () => {},
+        );
+    });
     return building;
   }
 
+  /** What to answer from: the last build at once, or the first one when ready. */
+  async function current() {
+    if (!built) return refresh();
+    if (!building && now() - built.generatedAt > keepWarmMs) refresh();
+    return built;
+  }
+
   async function handler(req, res) {
-    const send = (status, body) => {
+    const send = (status, body, headers = {}) => {
       if (res.headersSent) return;
       res.writeHead(status, {
         'Content-Type': 'application/json',
         'Cache-Control': 'no-store',
+        ...headers,
       });
-      res.end(JSON.stringify(body));
+      res.end(typeof body === 'string' ? body : JSON.stringify(body));
     };
     if (req.method !== 'GET') return send(405, { error: 'method_not_allowed' });
     const url = new URL(req.url || '/', 'http://localhost');
-    const path = url.pathname;
-    if (path !== '/' && path !== '' && path !== '/area')
+    const route = url.pathname;
+    if (route !== '/' && route !== '' && route !== '/area')
       return send(404, { error: 'unknown_route' });
     // Built answers cost nothing to slice; only a request that would build
     // new areas is counted (behind Caddy every user shares one bucket).
     if (!built && !building && !allow(clientKey(req)))
       return send(429, { error: 'rate_limited' });
 
-    let data;
-    try {
-      data = await current();
-    } catch (error) {
-      console.warn('[fire-watch] build failed:', error?.message || error);
-      data = built;
-    }
+    const data = await current();
     if (!data) return send(502, { error: 'fire_detections_unavailable' });
+    const about = {
+      generatedAt: data.generatedAt,
+      dataTime: data.asOf,
+      version: AREA_VERSION,
+    };
 
-    if (path === '/area') {
-      const id = url.searchParams.get('id') ?? '';
-      const area = data.areas.find((entry) => entry.id === id);
+    cameras.keepFresh();
+    countCameras();
+
+    if (route === '/area') {
+      const area = data.byId.get(url.searchParams.get('id') ?? '');
       if (!area) return send(404, { error: 'unknown_area' });
       return send(200, {
-        generatedAt: data.generatedAt,
-        version: AREA_VERSION,
-        area: label({ ...area }),
+        ...about,
+        source: data.source,
+        area: {
+          ...listEntry({ area, distanceKm: null }),
+          points: area.points,
+        },
         limitations: LIMITATIONS,
+        attribution: ATTRIBUTION,
       });
     }
 
     const query = parseFireWatchQuery(url.search);
-    let areas = data.areas;
-    if (query.statuses.length)
-      areas = areas.filter((area) => query.statuses.includes(area.status));
-    if (query.minFrp)
-      areas = areas.filter((area) => area.frp24 >= query.minFrp);
-    if (query.near)
-      areas = areas.filter(
-        (area) => distanceKm(query.near, area.centroid) <= query.near.radiusKm,
+    const followed = query.watch
+      ? followAreas(data.areas, data.byId, query.watch)
+      : null;
+    // Followed areas stay listed when they go quiet or turn out permanent; the
+    // rest of the query narrows them like any other list.
+    const rows = selectAreas(
+      followed?.areas ?? data.areas,
+      followed ? { ...query, near: null, quiet: true, permanent: true } : query,
+      cameraCount,
+    );
+    if (query.csv) {
+      const day = new Date(data.asOf)
+        .toISOString()
+        .slice(0, 16)
+        .replace(':', '');
+      const table = areasToCsv(
+        rows.map(({ area, distanceKm: km }) => ({
+          area: { ...area, cameras: cameraCount(area) },
+          distanceKm: km,
+        })),
+        about,
       );
-    // Country and text match the place label, looked up (and cached) per
-    // area; only areas that passed the cheaper filters are labelled.
-    if (query.country || query.query)
-      areas = areas.filter((area) => {
-        const place = label({ ...area }).place;
-        if (query.country && place.country !== query.country) return false;
-        if (
-          query.query &&
-          !`${place.label} ${area.id}`.toLowerCase().includes(query.query)
-        )
-          return false;
-        return true;
+      // The byte-order mark makes spreadsheet programs read it as UTF-8.
+      return send(200, `\ufeff${table}`, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="fire-areas-${day}Z.csv"`,
       });
-    const listed = areas
-      .slice(0, query.limit)
-      .map((area) => label(listEntry(area, query.near)));
+    }
+    const listed = rows.slice(0, query.limit).map(listEntry);
     send(200, {
-      generatedAt: data.generatedAt,
-      version: AREA_VERSION,
+      ...about,
       source: data.source,
       counts: {
-        areas: data.areas.length,
-        matched: areas.length,
+        ...data.counts,
+        withCameras: cameraCounts.version === null ? null : cameraCounts.areas,
+        matched: rows.length,
         returned: listed.length,
-        byStatus: data.counts,
       },
+      countries: data.countries,
       areas: listed,
+      ...(followed ? { followed: followed.found } : null),
       limitations: LIMITATIONS,
+      attribution: ATTRIBUTION,
     });
+  }
+
+  function install({ middlewares }) {
+    middlewares.use('/api/fire-watch', handler);
+  }
+
+  /** On a hosted server, build at start and stay fresh with nobody asking. */
+  function installHosted(server) {
+    install(server);
+    if (!(keepWarmMs > 0) || !server.httpServer) return;
+    let timer = null;
+    server.httpServer.once('listening', () => {
+      refresh();
+      cameras.keepFresh();
+      timer = setInterval(refresh, keepWarmMs);
+      timer.unref?.();
+    });
+    server.httpServer.once('close', () => clearInterval(timer));
   }
 
   return {
     name: 'fire-watch',
-    configureServer({ middlewares }) {
-      middlewares.use('/api/fire-watch', handler);
-    },
-    configurePreviewServer({ middlewares }) {
-      middlewares.use('/api/fire-watch', handler);
-    },
+    api: { refresh },
+    configureServer: install,
+    configurePreviewServer: installHosted,
   };
 }

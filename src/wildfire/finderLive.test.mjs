@@ -1,70 +1,88 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  camerasNear,
-  defaultCriteria,
-  describeAreasView,
-  findAreas,
-  fireOutlook,
-  goalShows,
+  describeFireWeather,
+  describeWeatherTrend,
   officialNear,
   officialText,
-  withGoal,
 } from './finder.js';
 
-const GRAFTON_FIRE = { id: 'a', centroid: { lat: -29.5422, lon: 152.9465 }, status: 'growing', frp24: 269 };
-const KIMBERLEY = { id: 'b', centroid: { lat: -18.07, lon: 123.0 }, status: 'growing', frp24: 11179 };
-const CAMERAS = [
-  { name: 'Grafton Bridge', lat: -29.693, lon: 152.934 },
-  { name: 'Sydney', lat: -33.87, lon: 151.2 },
-  { name: 'broken', lat: Number.NaN, lon: 1 },
-];
+const GRAFTON = { lat: -29.5422, lon: 152.9465 };
+const KIMBERLEY = { lat: -18.07, lon: 123.0 };
 const RFS = [
-  { title: 'AYRES RD, CLIFDEN', lat: -29.5418, lon: 152.9466, alertLevel: 'Advice', status: 'Being controlled', sizeHa: 139, agency: 'NSW Rural Fire Service' },
-  { title: 'Far away', lat: -35, lon: 149, alertLevel: 'Not Applicable', status: 'Under control', sizeHa: null, agency: 'NSW Rural Fire Service' },
+  {
+    title: 'AYRES RD, CLIFDEN',
+    lat: -29.5418,
+    lon: 152.9466,
+    alertLevel: 'Advice',
+    type: 'Bush Fire',
+    status: 'Being controlled',
+    sizeHa: 139,
+    agency: 'NSW Rural Fire Service',
+  },
+  {
+    title: 'Far away',
+    lat: -35,
+    lon: 149,
+    alertLevel: 'Not Applicable',
+    type: 'Hazard Reduction',
+    status: 'Under control',
+    sizeHa: null,
+    agency: 'NSW Rural Fire Service',
+  },
+  { title: 'no position', lat: null, lon: 1 },
 ];
 
-test('cameras near a fire, nearest first, within 60 km', () => {
-  const near = camerasNear(GRAFTON_FIRE.centroid, CAMERAS);
-  assert.deepEqual(near.map((entry) => entry.camera.name), ['Grafton Bridge']);
-  assert.ok(near[0].km > 16 && near[0].km < 18);
-  assert.deepEqual(camerasNear(KIMBERLEY.centroid, CAMERAS), []);
-  assert.deepEqual(camerasNear(null, CAMERAS), []);
-});
-
-test('"Watch live" lists only fire areas with a camera in reach', () => {
-  const criteria = withGoal(defaultCriteria(), 'cameras');
-  assert.deepEqual(goalShows('cameras'), { areas: true, incidents: false });
-  const cameraCount = (area) => camerasNear(area.centroid, CAMERAS).length;
-  const result = findAreas([KIMBERLEY, GRAFTON_FIRE], criteria, { cameraCount });
-  assert.deepEqual(result.rows.map((row) => row.area.id), ['a']);
+test('the official incident at a fire area is found and described', () => {
+  const match = officialNear(GRAFTON, RFS);
+  assert.equal(match.incident.title, 'AYRES RD, CLIFDEN');
+  assert.ok(match.km < 1);
+  assert.equal(officialNear(KIMBERLEY, RFS), null);
+  assert.equal(officialNear(null, RFS), null);
   assert.equal(
-    describeAreasView(criteria, { shown: 1, total: 2 }),
-    '1 fire area with a public camera within 60 km',
+    officialText(match.incident),
+    'Advice · Bush Fire · Being controlled · 139 ha · NSW Rural Fire Service',
+  );
+  // A planned burn says so, rather than reading as a wildfire.
+  assert.equal(
+    officialText(RFS[1]),
+    'Hazard Reduction · Under control · NSW Rural Fire Service',
   );
 });
 
-test('the official incident at a fire area is found and described', () => {
-  const match = officialNear(GRAFTON_FIRE.centroid, RFS);
-  assert.equal(match.incident.title, 'AYRES RD, CLIFDEN');
-  assert.ok(match.km < 1);
-  assert.equal(officialNear(KIMBERLEY.centroid, RFS), null);
-  assert.equal(officialText(match.incident), 'Advice · Being controlled · 139 ha · NSW Rural Fire Service');
-  assert.equal(officialText(RFS[1]), 'Under control · NSW Rural Fire Service');
+test('fire weather is described as weather, with its change in numbers', () => {
+  const assessment = {
+    danger: 'very_high',
+    peak_24h: { time: '2026-08-14T22:00:00.000Z', ffwi: 58.3 },
+    red_flag_hours_24h: 3,
+    drivers: ['humidity down to 11%', 'wind 38 km/h'],
+    trend: { direction: 'rising', changePct: 45, pastPeakFfwi: 40, nextPeakFfwi: 58 },
+  };
+  const card = describeFireWeather(assessment);
+  assert.equal(card.label, 'Very high');
+  assert.equal(card.redFlagHours, 3);
+  assert.deepEqual(card.lines, [
+    'Worst hour: 22:00 UTC (fire weather index 58 of 100).',
+    'Why: humidity down to 11%, wind 38 km/h.',
+  ]);
+  assert.equal(
+    describeWeatherTrend(assessment.trend),
+    'Rising +45%: worst hour ahead 58 of 100, against 40 in the last 24 hours.',
+  );
+  assert.equal(
+    describeWeatherTrend({ direction: 'steady', changePct: null, pastPeakFfwi: 0, nextPeakFfwi: 1 }),
+    'Steady: worst hour ahead 1 of 100, against 0 in the last 24 hours.',
+  );
+  assert.equal(describeWeatherTrend(null), '');
+  assert.equal(describeWeatherTrend({ direction: 'rising' }), '');
+  assert.equal(describeFireWeather(null), null);
 });
 
-test('the outlook combines the fire trend with the fire-weather trend', () => {
-  const rising = { danger: 'high', trend: { direction: 'rising', changePct: 40 } };
-  const falling = { danger: 'moderate', trend: { direction: 'falling', changePct: -30 } };
-  const steadyExtreme = { danger: 'extreme', trend: { direction: 'steady', changePct: 3 } };
-  assert.equal(fireOutlook({ status: 'growing' }, rising).outlook, 'intensify');
-  assert.match(fireOutlook({ status: 'growing' }, rising).detail, /rising \(\+40%\)/);
-  assert.equal(fireOutlook({ status: 'new' }, steadyExtreme).outlook, 'intensify');
-  assert.equal(fireOutlook({ status: 'easing' }, falling).outlook, 'ease');
-  assert.equal(fireOutlook({ status: 'growing' }, falling).outlook, 'slowing');
-  assert.equal(fireOutlook({ status: 'quiet' }, rising).headline, 'Quiet, but could reignite');
-  assert.equal(fireOutlook({ status: 'easing' }, rising).headline, 'Easing, but could flare up');
-  assert.equal(fireOutlook({ status: 'steady' }, { danger: 'high', trend: { direction: 'steady', changePct: 5 } }).outlook, 'hold');
-  assert.equal(fireOutlook({ status: 'growing' }, null).outlook, 'uncertain');
-  assert.equal(fireOutlook({ status: 'growing' }, rising).weatherChangePct, 40);
+test('nothing in the finder claims to predict a fire', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const files = ['finder.js', 'finderPage.js'];
+  for (const file of files) {
+    const text = await readFile(new URL(file, import.meta.url), 'utf8');
+    assert.doesNotMatch(text, /likely to (intensify|grow|ease)|could (flare|reignite)|outlook/i, file);
+  }
 });

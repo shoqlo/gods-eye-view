@@ -5,6 +5,7 @@ import {
   firstPoint,
   mapRfsIncidents,
   parseRfsDescription,
+  parseRfsTime,
 } from './fireAlerts.js';
 
 // The shape of the live NSW RFS feed, trimmed (checked 2026-12-06).
@@ -56,12 +57,44 @@ test('RFS incidents map to the common shape; incidents without a position are dr
       status: 'Being controlled',
       type: 'Bush Fire',
       sizeHa: 139,
-      updated: '6 Dec 2026 09:11',
+      updated: '2026-12-05T22:11:00.000Z',
       lat: -29.541805456,
       lon: 152.94655073,
       link: 'https://www.rfs.nsw.gov.au/fire-information/fires-near-me',
     },
   ]);
+});
+
+test('the feed’s UTC time is read as UTC, whatever the hour', () => {
+  assert.equal(parseRfsTime('24/12/2026 5:59:00 AM'), '2026-12-24T05:59:00.000Z');
+  assert.equal(parseRfsTime('5/12/2026 12:01:00 AM'), '2026-12-05T00:01:00.000Z');
+  assert.equal(parseRfsTime('5/12/2026 12:01:00 PM'), '2026-12-05T12:01:00.000Z');
+  assert.equal(parseRfsTime('yesterday'), null);
+  assert.equal(parseRfsTime(undefined), null);
+});
+
+test('incidents that are not fires in the landscape are left out', () => {
+  const incident = (type, fire = 'Yes') => ({
+    ...RFS.features[0],
+    properties: {
+      ...RFS.features[0].properties,
+      description: `STATUS: Under control <br />TYPE: ${type} <br />FIRE: ${fire} <br />SIZE: 1,390 ha`,
+    },
+  });
+  const types = (features) => mapRfsIncidents({ features }).map((entry) => entry.type);
+  assert.deepEqual(
+    types([
+      incident('Bush Fire'),
+      incident('Grass Fire'),
+      incident('Hazard Reduction'),
+      incident('Flood/Storm/Tree Down', 'No'),
+      incident('MVA/Transport', 'No'),
+      incident('Structure Fire'),
+      incident('Car Fire'),
+    ]),
+    ['Bush Fire', 'Grass Fire', 'Hazard Reduction'],
+  );
+  assert.equal(mapRfsIncidents({ features: [incident('Bush Fire')] })[0].sizeHa, 1390);
 });
 
 async function call(plugin, url = '/') {
