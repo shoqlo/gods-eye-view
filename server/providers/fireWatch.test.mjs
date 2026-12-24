@@ -614,6 +614,7 @@ test('nobody catches the list with half its weather', async () => {
   await new Promise((resolve) => setTimeout(resolve, 100));
   weather.version = 'two';
   await call('/?limit=1');
+  for (const _ of [1, 2]) await new Promise((resolve) => setImmediate(resolve));
   weather.version = 'three';
   archive.tables.clear();
   let saving = true;
