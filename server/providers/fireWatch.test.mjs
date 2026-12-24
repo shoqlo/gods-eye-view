@@ -609,11 +609,22 @@ test('nobody catches the list with half its weather', async () => {
 
   // A second forecast arrives while the first is worked out: never both.
   weather.at = () => ({ ...weatherOf(0, 0), danger: weather.version });
+  weather.version = 'before';
+  await call('/?limit=1');
+  await new Promise((resolve) => setTimeout(resolve, 100));
   weather.version = 'two';
   await call('/?limit=1');
   weather.version = 'three';
   archive.tables.clear();
-  assert.equal(await keepToday(), true);
+  let saving = true;
+  const saved = keepToday().finally(() => (saving = false));
+  while (saving) {
+    const { body } = await call('/?format=csv&quiet=1&permanent=1');
+    const seen = new Set(column(body, 'weather_class'));
+    assert.equal(seen.size, 1, `one forecast at a time: ${[...seen]}`);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal(await saved, true);
   const cells = column(archive.tables.get('2026-12-20'), 'weather_class');
   assert.deepEqual([...new Set(cells)], ['three']);
   await new Promise((resolve) => setTimeout(resolve, 100));
@@ -632,7 +643,7 @@ test('nobody catches the list with half its weather', async () => {
       0,
     );
     downloads += 1;
-    if (downloads > 40) break;
+    await new Promise((resolve) => setImmediate(resolve));
   }
   await rebuilt;
   assert.ok(downloads > 1);
