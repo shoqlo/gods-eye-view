@@ -5,8 +5,9 @@
 # `deploy/wildfire.sh` does this for you. The Dockerfile in the repository root
 # is something else: a development server over a live checkout.
 #
-# Same Node as CI and the root Dockerfile, pinned by digest.
-FROM node:24.22.2-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf383b1920c AS build
+# The newest Node 24 when this was last tried out, pinned by digest. Raise both
+# lines together when there is a security release.
+FROM node:24.24.0-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
 WORKDIR /app
 ENV PUPPETEER_SKIP_DOWNLOAD=1
 COPY package.json package-lock.json ./
@@ -19,7 +20,7 @@ RUN npm run build \
   && rm -rf docs \
   && find src server scripts build -name '*.test.mjs' -delete
 
-FROM node:24.22.2-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf383b1920c
+FROM node:24.24.0-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 WORKDIR /app
 # The program belongs to root and is not writable by the user it runs as. What
 # it keeps goes to /data: the logins and the daily fire tables (back these up),

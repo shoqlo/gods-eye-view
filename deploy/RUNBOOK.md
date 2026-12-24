@@ -14,7 +14,8 @@ You need:
   server. Without one the script offers a free test address (`….sslip.io`).
 - **Ports 80 and 443 open** in the provider's firewall.
 
-On the server:
+Open the server's console on the provider's website, or connect with
+`ssh root@ITS-ADDRESS`, and type:
 
 ```bash
 sudo apt-get update && sudo apt-get install -y git
@@ -85,6 +86,13 @@ the server. Two things cannot be fetched again: the logins (the backup holds no
 passwords, only their hashes) and the table of every past day, which researchers
 build on. A year of tables is about 220 MB. Everything else (fires, cameras,
 weather) comes from the sources within a minute of starting.
+
+**Once a month, have the versions renewed.** Node, Caddy and every package are fixed in
+the repository, so that an update brings no surprises. A security release therefore
+reaches the server only when somebody raises the version there (Node in
+`deploy/Dockerfile`, Caddy in `deploy/compose.yaml`, packages where
+`npm audit --omit=dev` says so) and you run `update` afterwards. Ubuntu looks after its
+own security updates.
 
 ## When something is wrong
 

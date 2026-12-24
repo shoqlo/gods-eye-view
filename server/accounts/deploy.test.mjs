@@ -92,11 +92,17 @@ test('the files name each other and the settings correctly', () => {
   // The app is reached through Caddy only: just one service publishes ports.
   assert.equal(read('compose.yaml').match(/^ {4}ports:/gm).length, 1);
   assert.match(read('compose.yaml'), /read_only: true/);
-  // Both images are pinned, and the app is built on the Node of CI.
+  // Both images are pinned. The site is built and run on one Node, which may be
+  // newer than the one CI tests with (security releases) but never older.
   assert.match(read('compose.yaml'), /image: caddy:\S+@sha256:[0-9a-f]{64}/);
-  const node = /node:\S+@sha256:[0-9a-f]{64}/;
-  assert.equal(
-    node.exec(read('Dockerfile'))[0],
-    node.exec(readFileSync(path.join(root, 'Dockerfile'), 'utf8'))[0],
+  const node = /^FROM (node:(\d+)\.(\d+)\.(\d+)\S*@sha256:[0-9a-f]{64})( |$)/gm;
+  const age = ([, , major, minor, patch]) =>
+    major * 1e6 + minor * 1e3 + Number(patch);
+  const [build, run, ...more] = [...read('Dockerfile').matchAll(node)];
+  assert.equal(build[1], run[1]);
+  assert.equal(more.length, 0);
+  const [ci] = readFileSync(path.join(root, 'Dockerfile'), 'utf8').matchAll(
+    node,
   );
+  assert.ok(age(run) >= age(ci), `${run[1]} is older than ${ci[1]}`);
 });
